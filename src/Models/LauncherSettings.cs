@@ -14,6 +14,9 @@ public sealed class LauncherSettings
     public bool AutoStart { get; set; } = true;
     public bool StartFullscreen { get; set; } = true;
     public string AccentName { get; set; } = "Teal";
+    public string ThemeName { get; set; } = "Nebula";
+    public bool IntroEnabled { get; set; } = true;
     public List<CustomLauncherEntry> CustomEntries { get; set; } = [];
+    public Dictionary<string, string> CustomArtwork { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> FavoriteIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }

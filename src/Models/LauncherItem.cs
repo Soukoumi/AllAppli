@@ -17,8 +17,10 @@ public sealed class LauncherItem
     public required LauncherKind Kind { get; init; }
     public bool IsCustom { get; init; }
     public bool IsFavorite { get; set; }
-    public BitmapSource? Artwork { get; init; }
+    public BitmapSource? Artwork { get; set; }
     public BitmapSource? Icon { get; init; }
+    public List<string> ArtworkUrls { get; init; } = [];
+    public bool UsesCustomArtwork { get; set; }
     public Brush Accent { get; init; } = Brushes.SlateBlue;
 
     public string Initials

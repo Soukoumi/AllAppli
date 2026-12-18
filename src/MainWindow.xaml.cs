@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using AllAppli.Models;
 using AllAppli.Services;
@@ -21,6 +22,8 @@ public partial class MainWindow : Window
     private LauncherSettings settings = new();
     private bool settingsReady;
     private bool scanning;
+    private bool introSkipped;
+    private int artworkGeneration;
 
     public MainWindow(bool startedAutomatically)
     {
@@ -43,9 +46,11 @@ public partial class MainWindow : Window
     private async Task InitializeAsync()
     {
         settings = SettingsService.Load();
+        ApplyTheme(settings.ThemeName);
         ApplyAccent(settings.AccentName);
         AutoStartCheck.IsChecked = settings.AutoStart;
         FullscreenCheck.IsChecked = settings.StartFullscreen;
+        IntroCheck.IsChecked = settings.IntroEnabled;
         settingsReady = true;
         if (settings.StartFullscreen) EnterFullscreen();
         if (settings.AutoStart && !StartupService.IsEnabled())
@@ -55,8 +60,41 @@ public partial class MainWindow : Window
         }
         var hour = DateTime.Now.Hour;
         GreetingText.Text = (hour < 12 ? "Bonjour" : hour < 18 ? "Bon après-midi" : "Bonsoir") + ", " + Environment.UserName;
+        var introTask = PlayIntroAsync();
         await ScanAsync();
+        await introTask;
         if (startedAutomatically) StatusText.Text = "Ouvert automatiquement après ta connexion à Windows.";
+    }
+
+    private async Task PlayIntroAsync()
+    {
+        if (!settings.IntroEnabled) return;
+        IntroUserName.Text = Environment.UserName;
+        IntroOverlay.Visibility = Visibility.Visible;
+        var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
+        IntroCenter.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(520)) { EasingFunction = easing });
+        IntroLogo.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420)) { EasingFunction = easing });
+        if (IntroLogo.RenderTransform is ScaleTransform logoScale)
+        {
+            logoScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.78, 1, TimeSpan.FromMilliseconds(720)) { EasingFunction = easing });
+            logoScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.78, 1, TimeSpan.FromMilliseconds(720)) { EasingFunction = easing });
+        }
+        if (IntroProgress.RenderTransform is ScaleTransform progressScale)
+            progressScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(2200)) { EasingFunction = easing });
+        await Task.Delay(2300);
+        if (!introSkipped)
+        {
+            var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(420)) { EasingFunction = easing };
+            IntroCenter.BeginAnimation(OpacityProperty, fadeOut);
+            await Task.Delay(430);
+        }
+        IntroOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void SkipIntro_Click(object sender, RoutedEventArgs e)
+    {
+        introSkipped = true;
+        IntroOverlay.Visibility = Visibility.Collapsed;
     }
 
     private async Task ScanAsync()
@@ -76,6 +114,7 @@ public partial class MainWindow : Window
             });
             ReplaceItems(games, result.Games.Items);
             ReplaceItems(applications, result.Apps.Items);
+            ArtworkService.ApplyStoredArtwork(games, settings);
             foreach (var item in games.Concat(applications))
                 item.IsFavorite = settings.FavoriteIds.Contains(item.Id);
             ApplyFavoriteOrder();
@@ -85,6 +124,7 @@ public partial class MainWindow : Window
             var notes = result.Games.Notes.Concat(result.Apps.Notes).ToList();
             StatusText.Text = $"{games.Count} jeu(x) et {applications.Count} application(s) détecté(s)." +
                 (notes.Count > 0 ? " Certaines sources sont illisibles." : "");
+            _ = LoadArtworkAsync();
         }
         catch (Exception ex)
         {
@@ -95,6 +135,31 @@ public partial class MainWindow : Window
         {
             scanning = false;
             if (ScanGamesButton is not null) ScanGamesButton.IsEnabled = true;
+        }
+    }
+
+    private async Task LoadArtworkAsync()
+    {
+        var generation = ++artworkGeneration;
+        var snapshot = games.ToList();
+        var progress = new Progress<string>(name =>
+        {
+            if (generation == artworkGeneration) StatusText.Text = "Recherche de la pochette de " + name + "…";
+        });
+        try
+        {
+            var count = await ArtworkService.DownloadMissingAsync(snapshot, settings, progress, CancellationToken.None);
+            if (generation != artworkGeneration) return;
+            ArtworkService.ApplyStoredArtwork(games, settings);
+            GameList.Items.Refresh();
+            AllGamesList.Items.Refresh();
+            UpdateHero(SelectedGame());
+            if (count > 0) StatusText.Text = $"{count} pochette(s) officielle(s) ajoutée(s) et mises en cache.";
+            else StatusText.Text = "Bibliothèque affichée. Tu peux personnaliser chaque image depuis l’accueil.";
+        }
+        catch (Exception ex)
+        {
+            if (generation == artworkGeneration) StatusText.Text = "Certaines pochettes n’ont pas pu être téléchargées : " + ex.Message;
         }
     }
 
@@ -124,8 +189,11 @@ public partial class MainWindow : Window
         HeroMeta.Text = item is null ? "Scanne ton PC ou ajoute un jeu manuellement." : item.InstallPath;
         HeroInitials.Text = item?.Initials ?? "A";
         HeroBackgroundImage.Source = item?.Artwork;
+        HeroArtwork.Source = item?.Artwork;
         FavoriteButton.IsEnabled = item is not null;
         FavoriteButton.Content = item?.FavoriteLabel ?? "☆ Favori";
+        ChooseArtworkButton.IsEnabled = item is not null;
+        ResetArtworkButton.Visibility = item?.UsesCustomArtwork == true ? Visibility.Visible : Visibility.Collapsed;
         RemoveCustomButton.Visibility = item?.IsCustom == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -140,6 +208,49 @@ public partial class MainWindow : Window
         ApplyFavoriteOrder();
         CollectionViewSource.GetDefaultView(games).Refresh();
         StatusText.Text = item.IsFavorite ? item.Name + " ajouté aux favoris." : item.Name + " retiré des favoris.";
+    }
+
+    private void ChooseArtwork_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedGame() is not { } item) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choisir une image pour " + item.Name,
+            Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            var stored = ArtworkService.SaveCustomArtwork(item, dialog.FileName);
+            settings.CustomArtwork[item.Id] = stored;
+            SettingsService.Save(settings);
+            item.Artwork = IconService.FromArtwork(stored);
+            item.UsesCustomArtwork = true;
+            GameList.Items.Refresh();
+            AllGamesList.Items.Refresh();
+            UpdateHero(item);
+            StatusText.Text = "Image de " + item.Name + " personnalisée.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Image non valide", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void ResetArtwork_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedGame() is not { } item) return;
+        settings.CustomArtwork.Remove(item.Id);
+        SettingsService.Save(settings);
+        item.Artwork = null;
+        item.UsesCustomArtwork = false;
+        ArtworkService.ApplyStoredArtwork([item], settings);
+        GameList.Items.Refresh();
+        AllGamesList.Items.Refresh();
+        UpdateHero(item);
+        _ = LoadArtworkAsync();
     }
 
     private void ApplyFavoriteOrder()
@@ -277,6 +388,7 @@ public partial class MainWindow : Window
         if (!settingsReady) return;
         settings.AutoStart = AutoStartCheck.IsChecked == true;
         settings.StartFullscreen = FullscreenCheck.IsChecked == true;
+        settings.IntroEnabled = IntroCheck.IsChecked == true;
         try
         {
             StartupService.SetEnabled(settings.AutoStart);
@@ -284,6 +396,38 @@ public partial class MainWindow : Window
             StatusText.Text = "Réglages enregistrés.";
         }
         catch (Exception ex) { StatusText.Text = "Réglage non appliqué : " + ex.Message; }
+    }
+
+    private void Theme_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button) return;
+        settings.ThemeName = button.Tag?.ToString() ?? "Nebula";
+        ApplyTheme(settings.ThemeName);
+        if (settingsReady) SettingsService.Save(settings);
+    }
+
+    private void ApplyTheme(string? name)
+    {
+        var (glow, middle, canvas) = name switch
+        {
+            "Midnight" => (Color.FromRgb(44, 49, 82), Color.FromRgb(20, 23, 39), Color.FromRgb(9, 11, 18)),
+            "Forest" => (Color.FromRgb(38, 66, 56), Color.FromRgb(18, 35, 31), Color.FromRgb(9, 18, 15)),
+            "Ember" => (Color.FromRgb(74, 43, 41), Color.FromRgb(33, 23, 24), Color.FromRgb(16, 13, 14)),
+            _ => (Color.FromRgb(36, 60, 76), Color.FromRgb(17, 27, 41), Color.FromRgb(8, 11, 18))
+        };
+        var brush = new RadialGradientBrush
+        {
+            Center = new Point(0.85, 0.05),
+            GradientOrigin = new Point(0.85, 0.05),
+            RadiusX = 0.9,
+            RadiusY = 0.9
+        };
+        brush.GradientStops.Add(new GradientStop(glow, 0));
+        brush.GradientStops.Add(new GradientStop(middle, 0.42));
+        brush.GradientStops.Add(new GradientStop(canvas, 1));
+        AtmosphereGrid.Background = brush;
+        Application.Current.Resources["CanvasBrush"] = new SolidColorBrush(canvas);
+        IntroOverlay.Background = new SolidColorBrush(Color.FromArgb(242, canvas.R, canvas.G, canvas.B));
     }
 
     private void Accent_Click(object sender, RoutedEventArgs e)
@@ -335,6 +479,12 @@ public partial class MainWindow : Window
 
     private async void Window_KeyDown(object sender, KeyEventArgs e)
     {
+        if (IntroOverlay.Visibility == Visibility.Visible && e.Key is Key.Enter or Key.Escape or Key.Space)
+        {
+            SkipIntro_Click(sender, e);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Q && Keyboard.Modifiers == ModifierKeys.Control)
         {
             Application.Current.Shutdown();

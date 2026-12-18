@@ -1,0 +1,402 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using AllAppli.Models;
+using AllAppli.Services;
+
+namespace AllAppli;
+
+public partial class MainWindow : Window
+{
+    private readonly ObservableCollection<LauncherItem> games = [];
+    private readonly ObservableCollection<LauncherItem> applications = [];
+    private readonly DispatcherTimer clock = new();
+    private readonly bool startedAutomatically;
+    private LauncherSettings settings = new();
+    private bool settingsReady;
+    private bool scanning;
+
+    public MainWindow(bool startedAutomatically)
+    {
+        this.startedAutomatically = startedAutomatically;
+        InitializeComponent();
+        UpdateHero(null);
+        UserNameText.Text = Environment.UserName;
+        GameList.ItemsSource = games;
+        AllGamesList.ItemsSource = games;
+        AppsList.ItemsSource = applications;
+        CollectionViewSource.GetDefaultView(games).Filter = item => Matches(item, SearchGames?.Text);
+        CollectionViewSource.GetDefaultView(applications).Filter = item => Matches(item, SearchApps?.Text);
+        clock.Interval = TimeSpan.FromSeconds(20);
+        clock.Tick += (_, _) => UpdateClock();
+        clock.Start();
+        UpdateClock();
+        Loaded += async (_, _) => await InitializeAsync();
+    }
+
+    private async Task InitializeAsync()
+    {
+        settings = SettingsService.Load();
+        ApplyAccent(settings.AccentName);
+        AutoStartCheck.IsChecked = settings.AutoStart;
+        FullscreenCheck.IsChecked = settings.StartFullscreen;
+        settingsReady = true;
+        if (settings.StartFullscreen) EnterFullscreen();
+        if (settings.AutoStart && !StartupService.IsEnabled())
+        {
+            try { StartupService.SetEnabled(true); }
+            catch (Exception ex) { StatusText.Text = "Démarrage automatique non configuré : " + ex.Message; }
+        }
+        var hour = DateTime.Now.Hour;
+        GreetingText.Text = (hour < 12 ? "Bonjour" : hour < 18 ? "Bon après-midi" : "Bonsoir") + ", " + Environment.UserName;
+        await ScanAsync();
+        if (startedAutomatically) StatusText.Text = "Ouvert automatiquement après ta connexion à Windows.";
+    }
+
+    private async Task ScanAsync()
+    {
+        if (scanning) return;
+        scanning = true;
+        StatusText.Text = "Recherche de tes jeux et applications…";
+        if (ScanGamesButton is not null) ScanGamesButton.IsEnabled = false;
+        try
+        {
+            var currentSettings = settings;
+            var result = await Task.Run(() =>
+            {
+                var gameResult = GameLibraryService.Scan(currentSettings);
+                var appResult = ApplicationLibraryService.Scan(currentSettings);
+                return (Games: gameResult, Apps: appResult);
+            });
+            ReplaceItems(games, result.Games.Items);
+            ReplaceItems(applications, result.Apps.Items);
+            foreach (var item in games.Concat(applications))
+                item.IsFavorite = settings.FavoriteIds.Contains(item.Id);
+            ApplyFavoriteOrder();
+            GameCountText.Text = $"{games.Count:N0} jeu(x)";
+            EmptyGamesText.Visibility = games.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            GameList.SelectedIndex = games.Count > 0 ? 0 : -1;
+            var notes = result.Games.Notes.Concat(result.Apps.Notes).ToList();
+            StatusText.Text = $"{games.Count} jeu(x) et {applications.Count} application(s) détecté(s)." +
+                (notes.Count > 0 ? " Certaines sources sont illisibles." : "");
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Le scan a échoué : " + ex.Message;
+            MessageBox.Show(this, "Impossible de terminer le scan.\n\n" + ex.Message, "AllAppli", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            scanning = false;
+            if (ScanGamesButton is not null) ScanGamesButton.IsEnabled = true;
+        }
+    }
+
+    private static void ReplaceItems(ObservableCollection<LauncherItem> target, IEnumerable<LauncherItem> source)
+    {
+        target.Clear();
+        foreach (var item in source) target.Add(item);
+    }
+
+    private static bool Matches(object item, string? query) =>
+        item is LauncherItem entry && (string.IsNullOrWhiteSpace(query) || entry.Name.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase));
+
+    private LauncherItem? SelectedGame() => GamesView.Visibility == Visibility.Visible
+        ? AllGamesList.SelectedItem as LauncherItem
+        : GameList.SelectedItem as LauncherItem;
+
+    private LauncherItem? CurrentItem() => AppsView.Visibility == Visibility.Visible
+        ? AppsList.SelectedItem as LauncherItem
+        : SelectedGame();
+
+    private void GameList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateHero(SelectedGame());
+
+    private void UpdateHero(LauncherItem? item)
+    {
+        HeroName.Text = item?.Name ?? "Choisis ton prochain jeu";
+        HeroSource.Text = item is null ? "TA BIBLIOTHÈQUE" : item.Source.ToUpperInvariant();
+        HeroMeta.Text = item is null ? "Scanne ton PC ou ajoute un jeu manuellement." : item.InstallPath;
+        HeroInitials.Text = item?.Initials ?? "A";
+        HeroBackgroundImage.Source = item?.Artwork;
+        FavoriteButton.IsEnabled = item is not null;
+        FavoriteButton.Content = item?.FavoriteLabel ?? "☆ Favori";
+        RemoveCustomButton.Visibility = item?.IsCustom == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void Favorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedGame() is not { } item) return;
+        item.IsFavorite = !item.IsFavorite;
+        if (item.IsFavorite) settings.FavoriteIds.Add(item.Id);
+        else settings.FavoriteIds.Remove(item.Id);
+        SettingsService.Save(settings);
+        FavoriteButton.Content = item.FavoriteLabel;
+        ApplyFavoriteOrder();
+        CollectionViewSource.GetDefaultView(games).Refresh();
+        StatusText.Text = item.IsFavorite ? item.Name + " ajouté aux favoris." : item.Name + " retiré des favoris.";
+    }
+
+    private void ApplyFavoriteOrder()
+    {
+        var ordered = games.OrderBy(item => !item.IsFavorite).ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        ReplaceItems(games, ordered);
+        var appOrdered = applications.OrderBy(item => !item.IsFavorite).ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        ReplaceItems(applications, appOrdered);
+    }
+
+    private void LaunchSelected_Click(object sender, RoutedEventArgs e) => Launch(CurrentItem());
+
+    private void Item_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is ListBox list) Launch(list.SelectedItem as LauncherItem);
+    }
+
+    private void Launch(LauncherItem? item)
+    {
+        if (item is null)
+        {
+            StatusText.Text = "Sélectionne d’abord un jeu ou une application.";
+            return;
+        }
+        try
+        {
+            LaunchService.Launch(item);
+            StatusText.Text = "Lancement de " + item.Name + "…";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Lancement impossible : " + ex.Message;
+            MessageBox.Show(this, "Impossible de lancer " + item.Name + ".\n\n" + ex.Message,
+                "AllAppli", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void Scan_Click(object sender, RoutedEventArgs e) => await ScanAsync();
+
+    private async void AddGame_Click(object sender, RoutedEventArgs e) => await AddCustomAsync(LauncherKind.Game);
+
+    private async void AddApp_Click(object sender, RoutedEventArgs e) => await AddCustomAsync(LauncherKind.Application);
+
+    private async Task AddCustomAsync(LauncherKind kind)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = kind == LauncherKind.Game ? "Ajouter un jeu" : "Ajouter une application",
+            Filter = "Applications et raccourcis|*.exe;*.lnk|Tous les fichiers|*.*",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        var target = dialog.FileName;
+        var arguments = "";
+        var working = "";
+        if (target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            var shortcut = ApplicationLibraryService.ResolveShortcut(target);
+            if (shortcut is null || !File.Exists(shortcut.Target))
+            {
+                MessageBox.Show(this, "Ce raccourci ne pointe pas vers une application accessible.", "AllAppli");
+                return;
+            }
+            target = shortcut.Target;
+            arguments = shortcut.Arguments;
+            working = shortcut.WorkingDirectory;
+        }
+        if (!target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(target))
+        {
+            MessageBox.Show(this, "Choisis un exécutable Windows ou un raccourci valide.", "AllAppli");
+            return;
+        }
+        if (working.Length == 0) working = Path.GetDirectoryName(target) ?? "";
+        var name = Path.GetFileNameWithoutExtension(target);
+        if (settings.CustomEntries.Any(entry => entry.Kind == kind && entry.LaunchTarget.Equals(target, StringComparison.OrdinalIgnoreCase)))
+        {
+            StatusText.Text = name + " est déjà dans tes ajouts.";
+            return;
+        }
+        settings.CustomEntries.Add(new CustomLauncherEntry
+        {
+            Name = name,
+            LaunchTarget = target,
+            LaunchArguments = arguments,
+            WorkingDirectory = working,
+            Kind = kind
+        });
+        SettingsService.Save(settings);
+        await ScanAsync();
+        StatusText.Text = name + " a été ajouté.";
+    }
+
+    private async void RemoveCustom_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedGame() is not { IsCustom: true } item) return;
+        var answer = MessageBox.Show(this,
+            "Retirer " + item.Name + " de la bibliothèque ? Aucun fichier du jeu ne sera supprimé.",
+            "Retirer cet ajout", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return;
+        settings.CustomEntries.RemoveAll(entry => entry.Kind == item.Kind && entry.LaunchTarget.Equals(item.LaunchTarget, StringComparison.OrdinalIgnoreCase));
+        settings.FavoriteIds.Remove(item.Id);
+        SettingsService.Save(settings);
+        await ScanAsync();
+    }
+
+    private void Search_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        CollectionViewSource.GetDefaultView(games).Refresh();
+        CollectionViewSource.GetDefaultView(applications).Refresh();
+    }
+
+    private void Nav_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button) ShowView(button.Tag?.ToString() ?? "Home");
+    }
+
+    private void ShowView(string view)
+    {
+        HomeView.Visibility = view == "Home" ? Visibility.Visible : Visibility.Collapsed;
+        GamesView.Visibility = view == "Games" ? Visibility.Visible : Visibility.Collapsed;
+        AppsView.Visibility = view == "Apps" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsView.Visibility = view == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var button in new[] { NavHome, NavGames, NavApps, NavSettings })
+        {
+            var selected = button.Tag?.ToString() == view;
+            button.Foreground = selected ? FindResource("TextBrush") as Brush : FindResource("MutedBrush") as Brush;
+            button.Background = selected ? new SolidColorBrush(Color.FromRgb(37, 50, 70)) : Brushes.Transparent;
+        }
+        if (view == "Home") UpdateHero(SelectedGame());
+    }
+
+    private void Setting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!settingsReady) return;
+        settings.AutoStart = AutoStartCheck.IsChecked == true;
+        settings.StartFullscreen = FullscreenCheck.IsChecked == true;
+        try
+        {
+            StartupService.SetEnabled(settings.AutoStart);
+            SettingsService.Save(settings);
+            StatusText.Text = "Réglages enregistrés.";
+        }
+        catch (Exception ex) { StatusText.Text = "Réglage non appliqué : " + ex.Message; }
+    }
+
+    private void Accent_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button) return;
+        settings.AccentName = button.Tag?.ToString() ?? "Teal";
+        ApplyAccent(settings.AccentName);
+        if (settingsReady) SettingsService.Save(settings);
+    }
+
+    private void ApplyAccent(string? name)
+    {
+        var color = name switch
+        {
+            "Amber" => Color.FromRgb(240, 198, 116),
+            "Coral" => Color.FromRgb(240, 138, 155),
+            _ => Color.FromRgb(98, 230, 212)
+        };
+        Application.Current.Resources["AccentBrush"] = new SolidColorBrush(color);
+        Application.Current.Resources["AccentColor"] = color;
+    }
+
+    private void OpenData_Click(object sender, RoutedEventArgs e) => LaunchService.OpenFolder(SettingsService.DataFolder);
+
+    private void Fullscreen_Click(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized)
+        {
+            WindowState = WindowState.Normal;
+            FullscreenButton.Content = "Plein écran";
+        }
+        else EnterFullscreen();
+    }
+
+    private void EnterFullscreen()
+    {
+        WindowState = WindowState.Maximized;
+        FullscreenButton.Content = "Fenêtré";
+    }
+
+    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void Exit_Click(object sender, RoutedEventArgs e) => Application.Current.Shutdown();
+
+    private void Chrome_Drag(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.Left && WindowState != WindowState.Maximized) DragMove();
+    }
+
+    private async void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Q && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            Application.Current.Shutdown();
+            return;
+        }
+        if (e.Key == Key.F11)
+        {
+            Fullscreen_Click(sender, e);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.F5)
+        {
+            await ScanAsync();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Escape)
+        {
+            if (GamesView.Visibility == Visibility.Visible || AppsView.Visibility == Visibility.Visible || SettingsView.Visibility == Visibility.Visible)
+                ShowView("Home");
+            else if (WindowState == WindowState.Maximized) Fullscreen_Click(sender, e);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Enter && Keyboard.FocusedElement is not TextBox && Keyboard.FocusedElement is not ButtonBase)
+        {
+            Launch(CurrentItem());
+            e.Handled = true;
+        }
+    }
+
+    private void HorizontalWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (sender is not ListBox list) return;
+        var viewer = FindVisualChild<ScrollViewer>(list);
+        if (viewer is null) return;
+        viewer.ScrollToHorizontalOffset(viewer.HorizontalOffset - e.Delta * 0.8);
+        e.Handled = true;
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, index);
+            if (child is T match) return match;
+            var nested = FindVisualChild<T>(child);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UserNameText.Visibility = ActualWidth < 1180 ? Visibility.Collapsed : Visibility.Visible;
+        ClockText.Visibility = ActualWidth < 1030 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateClock()
+    {
+        var culture = CultureInfo.GetCultureInfo("fr-FR");
+        ClockText.Text = DateTime.Now.ToString("ddd d MMM · HH:mm", culture);
+    }
+}

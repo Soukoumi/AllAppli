@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>AllAppli</AssemblyName>
+    <RootNamespace>AllAppli</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>AllAppli</Product>
+    <Description>Launcher Windows personnalisable pour jeux et applications.</Description>
+  </PropertyGroup>
+</Project>

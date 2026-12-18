@@ -8,7 +8,7 @@ using AllAppli.Models;
 namespace AllAppli.Services;
 
 internal sealed record LibraryScanResult(List<LauncherItem> Items, List<string> Notes);
-internal sealed record EpicInstall(string Id, string Directory, string Executable, string Namespace, string ItemId, string ArtifactId);
+internal sealed record EpicInstall(string Id, string Directory, string Executable, string Namespace, string ItemId, string ArtifactId, List<string> ArtworkUrls);
 
 internal static class GameLibraryService
 {
@@ -68,6 +68,12 @@ internal static class GameLibraryService
                         InstallPath = install,
                         WorkingDirectory = install,
                         Artwork = SteamArtwork(steam, appId),
+                        ArtworkUrls =
+                        [
+                            $"https://cdn.cloudflare.steamstatic.com/steam/apps/{appId}/library_600x900.jpg",
+                            $"https://cdn.cloudflare.steamstatic.com/steam/apps/{appId}/header.jpg",
+                            $"https://cdn.cloudflare.steamstatic.com/steam/apps/{appId}/library_hero.jpg"
+                        ],
                         Accent = MakeBrush(Color.FromRgb(68, 190, 216))
                     });
                 }
@@ -154,6 +160,7 @@ internal static class GameLibraryService
                     LaunchTarget = target,
                     InstallPath = install,
                     WorkingDirectory = install,
+                    ArtworkUrls = EpicArtworkUrls(data),
                     Accent = MakeBrush(Color.FromRgb(230, 181, 104))
                 });
             }
@@ -192,7 +199,7 @@ internal static class GameLibraryService
                     var artifact = JsonString(data, "artifactId");
                     if (id.Length == 0 || directory.Length == 0 || artifact.Length == 0) continue;
                     installations[id] = new(id, directory, JsonString(data, "launchExecutable"),
-                        JsonString(data, "namespace"), JsonString(data, "itemId"), artifact);
+                        JsonString(data, "namespace"), JsonString(data, "itemId"), artifact, EpicArtworkUrls(data));
                 }
                 catch { }
             }
@@ -214,6 +221,7 @@ internal static class GameLibraryService
                     LaunchTarget = target,
                     InstallPath = install.Directory,
                     WorkingDirectory = install.Directory,
+                    ArtworkUrls = install.ArtworkUrls,
                     Accent = MakeBrush(Color.FromRgb(230, 181, 104))
                 });
             }
@@ -284,6 +292,17 @@ internal static class GameLibraryService
             ? catalogNamespace + ":" + catalogItemId + ":" + appName
             : appName;
         return "com.epicgames.launcher://apps/" + Uri.EscapeDataString(id) + "?action=launch&silent=true";
+    }
+
+    private static List<string> EpicArtworkUrls(JsonElement data)
+    {
+        var urls = new List<string>();
+        foreach (var property in new[] { "VaultThumbnailUrl", "headerImageUrl", "tileImageUrl", "footerImageUrl" })
+        {
+            var url = JsonString(data, property);
+            if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) urls.Add(url);
+        }
+        return urls;
     }
 
     private static string VdfValue(string text, string key)

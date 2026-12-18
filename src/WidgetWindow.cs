@@ -37,10 +37,9 @@ public sealed class WidgetWindow : Window
         saveTimer.Tick += (_, _) => { saveTimer.Stop(); Host.Save(); };
         ContextMenu = new ContextMenu();
         ContextMenuOpening += (_, _) => BuildMenu();
-        if (!Store.Capture) SourceInitialized += (_, _) => DesktopPin.Pin(this);
+        if (!Store.Capture) SourceInitialized += (_, _) => DesktopPin.Pin(this, noActivate: config.Type != "notes");
         MouseLeftButtonDown += OnMouseDown;
         Closed += (_, _) => StopTimers();
-        Deactivated += (_, _) => Host.EndPeekIfOutside();
         Rebuild();
     }
 

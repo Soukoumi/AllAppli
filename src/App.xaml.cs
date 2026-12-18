@@ -83,20 +83,26 @@ public partial class App : Application
         Save();
     }
 
-    // Coup d'œil : les widgets passent devant tout. On revient en cliquant ailleurs ou avec Ctrl+Alt+W.
+    // Coup d'œil : les widgets passent devant tout. Ils retournent sur le bureau
+    // dès qu'on clique sur une autre fenêtre, ou avec Ctrl+Alt+W.
+    private readonly System.Windows.Threading.DispatcherTimer peekWatch = new() { Interval = TimeSpan.FromMilliseconds(60) };
+
     internal void Peek(bool show)
     {
         DesktopPin.Peeking = show;
         foreach (var window in windows) DesktopPin.SetPeek(window, show);
-        if (show) windows.LastOrDefault()?.Activate();
+        if (show)
+        {
+            peekWatch.Tick -= WatchPeek;
+            peekWatch.Tick += WatchPeek;
+            peekWatch.Start();
+        }
+        else peekWatch.Stop();
     }
 
-    internal void EndPeekIfOutside()
+    private void WatchPeek(object? sender, EventArgs e)
     {
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (DesktopPin.Peeking && !windows.Any(w => w.IsActive) && !windows.Any(w => w.ContextMenu?.IsOpen == true)) Peek(false);
-        }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        if (DesktopPin.ClickedElsewhere()) Peek(false);
     }
 
     internal void SetLocked(bool locked)

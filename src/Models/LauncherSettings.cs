@@ -9,9 +9,19 @@ public sealed class CustomLauncherEntry
     public LauncherKind Kind { get; set; }
 }
 
+public sealed class ShellBackup
+{
+    public bool ValueExists { get; set; }
+    public string? Value { get; set; }
+    public int ValueKind { get; set; } = 1;
+    public bool AutoStart { get; set; }
+}
+
 public sealed class LauncherSettings
 {
     public bool AutoStart { get; set; } = true;
+    public bool PcShellEnabled { get; set; }
+    public ShellBackup? ShellBackup { get; set; }
     public bool StartFullscreen { get; set; } = true;
     public string AccentName { get; set; } = "Teal";
     public string ThemeName { get; set; } = "Nebula";

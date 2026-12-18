@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -19,15 +20,18 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<LauncherItem> applications = [];
     private readonly DispatcherTimer clock = new();
     private readonly bool startedAutomatically;
+    private readonly bool startedAsShell;
     private LauncherSettings settings = new();
     private bool settingsReady;
     private bool scanning;
     private bool introSkipped;
+    private bool returningToWindows;
     private int artworkGeneration;
 
-    public MainWindow(bool startedAutomatically)
+    public MainWindow(bool startedAutomatically, bool startedAsShell)
     {
         this.startedAutomatically = startedAutomatically;
+        this.startedAsShell = startedAsShell;
         InitializeComponent();
         UpdateHero(null);
         UserNameText.Text = Environment.UserName;
@@ -46,14 +50,17 @@ public partial class MainWindow : Window
     private async Task InitializeAsync()
     {
         settings = SettingsService.Load();
+        try { ShellService.Synchronize(settings); }
+        catch (Exception ex)
+        {
+            if (startedAsShell) settings.PcShellEnabled = true;
+            StatusText.Text = "État du mode PC non vérifié : " + ex.Message;
+        }
         ApplyTheme(settings.ThemeName);
         ApplyAccent(settings.AccentName);
-        AutoStartCheck.IsChecked = settings.AutoStart;
-        FullscreenCheck.IsChecked = settings.StartFullscreen;
-        IntroCheck.IsChecked = settings.IntroEnabled;
-        settingsReady = true;
-        if (settings.StartFullscreen) EnterFullscreen();
-        if (settings.AutoStart && !StartupService.IsEnabled())
+        RefreshSettingControls();
+        if (settings.StartFullscreen || settings.PcShellEnabled) EnterFullscreen();
+        if (!settings.PcShellEnabled && settings.AutoStart && !StartupService.IsEnabled())
         {
             try { StartupService.SetEnabled(true); }
             catch (Exception ex) { StatusText.Text = "Démarrage automatique non configuré : " + ex.Message; }
@@ -63,7 +70,95 @@ public partial class MainWindow : Window
         var introTask = PlayIntroAsync();
         await ScanAsync();
         await introTask;
-        if (startedAutomatically) StatusText.Text = "Ouvert automatiquement après ta connexion à Windows.";
+        if (startedAsShell) StatusText.Text = "Mode PC complet actif. Ctrl+Maj+F12 rouvre le bureau Windows.";
+        else if (startedAutomatically) StatusText.Text = "Ouvert automatiquement après ta connexion à Windows.";
+    }
+
+    private void RefreshSettingControls()
+    {
+        settingsReady = false;
+        AutoStartCheck.IsChecked = settings.AutoStart;
+        FullscreenCheck.IsChecked = settings.StartFullscreen;
+        IntroCheck.IsChecked = settings.IntroEnabled;
+        AutoStartCheck.IsEnabled = !settings.PcShellEnabled;
+        FullscreenCheck.IsEnabled = !settings.PcShellEnabled;
+        ShellModeBadge.Visibility = settings.PcShellEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ShellStatusText.Text = settings.PcShellEnabled
+            ? startedAsShell
+                ? "Mode PC complet actif : AllAppli est le shell de ta session Windows."
+                : "Mode PC complet activé : AllAppli deviendra le shell à ta prochaine connexion."
+            : "Mode PC complet désactivé : Windows conserve son bureau classique.";
+        EnableShellButton.IsEnabled = !settings.PcShellEnabled;
+        EnableShellButton.Content = settings.PcShellEnabled ? "Mode PC complet activé" : "Activer le mode PC complet";
+        MinimizeButton.IsEnabled = !settings.PcShellEnabled;
+        FullscreenButton.IsEnabled = !settings.PcShellEnabled;
+        ExitButton.Content = settings.PcShellEnabled ? "Bureau Windows" : "Quitter";
+        settingsReady = true;
+    }
+
+    private void EnableShell_Click(object sender, RoutedEventArgs e)
+    {
+        if (settings.PcShellEnabled) return;
+        var answer = MessageBox.Show(this,
+            "Activer AllAppli comme interface principale de ton PC ?\n\n" +
+            "À ta prochaine connexion, AllAppli remplacera le bureau Windows pour ton compte uniquement. " +
+            "Le mot de passe Windows reste nécessaire.\n\n" +
+            "Tu pourras revenir au bureau depuis Réglages > Interface du PC ou avec Ctrl+Maj+F12. " +
+            "L’ancienne configuration sera sauvegardée.",
+            "Activer le mode PC complet", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return;
+        try
+        {
+            ShellService.Enable(settings);
+            RefreshSettingControls();
+            EnterFullscreen();
+            StatusText.Text = "Mode PC complet activé. Il prendra la place du bureau à ta prochaine connexion.";
+            MessageBox.Show(this,
+                "Le mode PC complet est activé pour la prochaine connexion.\n\n" +
+                "Garde AllAppli.exe dans son dossier actuel. Pour revenir en arrière : Réglages > Interface du PC > Revenir au bureau Windows, ou Ctrl+Maj+F12.",
+                "Mode PC complet activé", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            RefreshSettingControls();
+            MessageBox.Show(this, "Impossible d’activer le mode PC complet.\n\n" + ex.Message,
+                "AllAppli", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void ReturnWindows_Click(object sender, RoutedEventArgs e) => await ReturnToWindowsAsync(confirm: true);
+
+    private async Task ReturnToWindowsAsync(bool confirm)
+    {
+        if (returningToWindows) return;
+        if (confirm && settings.PcShellEnabled)
+        {
+            var answer = MessageBox.Show(this,
+                "Restaurer le bureau Windows et désactiver le mode PC complet ?\n\n" +
+                "La configuration shell précédente et ton réglage de démarrage automatique seront restaurés.",
+                "Revenir au bureau Windows", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return;
+        }
+
+        returningToWindows = true;
+        try
+        {
+            if (settings.PcShellEnabled || ShellService.IsConfigured())
+                ShellService.Restore(settings);
+            ShellService.StartWindowsExplorer();
+            RefreshSettingControls();
+            StatusText.Text = "Bureau Windows restauré. Fermeture d’AllAppli…";
+            await Task.Delay(800);
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            returningToWindows = false;
+            MessageBox.Show(this,
+                "Le bureau Windows n’a pas pu être restauré.\n\n" + ex.Message +
+                "\n\nTu peux aussi utiliser Ctrl+Alt+Suppr > Gestionnaire des tâches > Exécuter une nouvelle tâche > explorer.exe.",
+                "Retour au bureau", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private async Task PlayIntroAsync()
@@ -386,12 +481,12 @@ public partial class MainWindow : Window
     private void Setting_Changed(object sender, RoutedEventArgs e)
     {
         if (!settingsReady) return;
-        settings.AutoStart = AutoStartCheck.IsChecked == true;
+        settings.AutoStart = !settings.PcShellEnabled && AutoStartCheck.IsChecked == true;
         settings.StartFullscreen = FullscreenCheck.IsChecked == true;
         settings.IntroEnabled = IntroCheck.IsChecked == true;
         try
         {
-            StartupService.SetEnabled(settings.AutoStart);
+            if (!settings.PcShellEnabled) StartupService.SetEnabled(settings.AutoStart);
             SettingsService.Save(settings);
             StatusText.Text = "Réglages enregistrés.";
         }
@@ -454,6 +549,11 @@ public partial class MainWindow : Window
 
     private void Fullscreen_Click(object sender, RoutedEventArgs e)
     {
+        if (settings.PcShellEnabled)
+        {
+            EnterFullscreen();
+            return;
+        }
         if (WindowState == WindowState.Maximized)
         {
             WindowState = WindowState.Normal;
@@ -468,9 +568,23 @@ public partial class MainWindow : Window
         FullscreenButton.Content = "Fenêtré";
     }
 
-    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void Minimize_Click(object sender, RoutedEventArgs e)
+    {
+        if (!settings.PcShellEnabled) WindowState = WindowState.Minimized;
+    }
 
-    private void Exit_Click(object sender, RoutedEventArgs e) => Application.Current.Shutdown();
+    private async void Exit_Click(object sender, RoutedEventArgs e)
+    {
+        if (settings.PcShellEnabled) await ReturnToWindowsAsync(confirm: false);
+        else Application.Current.Shutdown();
+    }
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (!settings.PcShellEnabled || returningToWindows || App.IsSessionEnding) return;
+        e.Cancel = true;
+        _ = ReturnToWindowsAsync(confirm: false);
+    }
 
     private void Chrome_Drag(object sender, MouseButtonEventArgs e)
     {
@@ -479,6 +593,12 @@ public partial class MainWindow : Window
 
     private async void Window_KeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F12 && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            await ReturnToWindowsAsync(confirm: false);
+            e.Handled = true;
+            return;
+        }
         if (IntroOverlay.Visibility == Visibility.Visible && e.Key is Key.Enter or Key.Escape or Key.Space)
         {
             SkipIntro_Click(sender, e);
@@ -487,7 +607,9 @@ public partial class MainWindow : Window
         }
         if (e.Key == Key.Q && Keyboard.Modifiers == ModifierKeys.Control)
         {
-            Application.Current.Shutdown();
+            if (settings.PcShellEnabled) await ReturnToWindowsAsync(confirm: false);
+            else Application.Current.Shutdown();
+            e.Handled = true;
             return;
         }
         if (e.Key == Key.F11)

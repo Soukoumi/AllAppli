@@ -5,7 +5,7 @@
         Title="AllAppli" Width="1280" Height="800" MinWidth="1000" MinHeight="650"
         WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="NoResize"
         Background="{DynamicResource CanvasBrush}" Foreground="{StaticResource TextBrush}"
-        KeyDown="Window_KeyDown" SizeChanged="Window_SizeChanged">
+        KeyDown="Window_KeyDown" SizeChanged="Window_SizeChanged" Closing="Window_Closing">
     <Window.Resources>
         <DataTemplate x:Key="GameTile" DataType="{x:Type models:LauncherItem}">
             <Border Width="224" Height="296" CornerRadius="16" Background="#17202D" BorderBrush="{Binding Accent}" BorderThickness="1">
@@ -107,6 +107,9 @@
                         <TextBlock Text="A" Foreground="#071311" FontSize="22" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <TextBlock Text="ALLAPPLI" FontWeight="Bold" FontSize="17" VerticalAlignment="Center" Margin="0,0,24,0"/>
+                    <Border x:Name="ShellModeBadge" Background="{DynamicResource AccentBrush}" CornerRadius="6" Padding="8,4" Margin="0,0,14,0" Visibility="Collapsed">
+                        <TextBlock Text="MODE PC" Foreground="#071311" FontSize="10" FontWeight="Bold"/>
+                    </Border>
                     <Button x:Name="NavHome" Tag="Home" Click="Nav_Click" Style="{StaticResource NavButton}" Content="Accueil"/>
                     <Button x:Name="NavGames" Tag="Games" Click="Nav_Click" Style="{StaticResource NavButton}" Content="Jeux"/>
                     <Button x:Name="NavApps" Tag="Apps" Click="Nav_Click" Style="{StaticResource NavButton}" Content="Applications"/>
@@ -115,9 +118,9 @@
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBlock x:Name="ClockText" Foreground="{StaticResource MutedBrush}" FontSize="13" VerticalAlignment="Center" Margin="0,0,14,0"/>
                     <TextBlock x:Name="UserNameText" FontSize="13" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <Button Content="—" Style="{StaticResource ChromeButton}" Click="Minimize_Click" ToolTip="Réduire"/>
+                    <Button x:Name="MinimizeButton" Content="—" Style="{StaticResource ChromeButton}" Click="Minimize_Click" ToolTip="Réduire"/>
                     <Button x:Name="FullscreenButton" Content="Plein écran" Style="{StaticResource ChromeButton}" Click="Fullscreen_Click" ToolTip="F11"/>
-                    <Button Content="Quitter" Style="{StaticResource ChromeButton}" Click="Exit_Click" Foreground="{StaticResource DangerBrush}"/>
+                    <Button x:Name="ExitButton" Content="Quitter" Style="{StaticResource ChromeButton}" Click="Exit_Click" Foreground="{StaticResource DangerBrush}"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -239,6 +242,21 @@
                                        Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,12,0,0"/>
                         </StackPanel>
                     </Border>
+                    <Border Background="#B91B2431" CornerRadius="16" Padding="24" Margin="0,0,0,16" BorderBrush="#3A4B5D" BorderThickness="1">
+                        <StackPanel>
+                            <TextBlock Text="Interface du PC" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                            <TextBlock x:Name="ShellStatusText" Text="Mode PC complet désactivé : Windows conserve son bureau classique."
+                                       Foreground="{DynamicResource AccentBrush}" FontSize="13" TextWrapping="Wrap"/>
+                            <TextBlock Text="Après activation, AllAppli remplace le bureau Windows uniquement pour ton compte à la prochaine connexion. Le mot de passe Windows reste obligatoire et aucun autre utilisateur n’est modifié. Conserve l’exécutable dans un dossier stable."
+                                       Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
+                                <Button x:Name="EnableShellButton" Content="Activer le mode PC complet" Style="{StaticResource PrimaryButton}" Click="EnableShell_Click"/>
+                                <Button x:Name="ReturnWindowsButton" Content="Revenir au bureau Windows" Style="{StaticResource GhostButton}" Margin="10,0,0,0" Click="ReturnWindows_Click"/>
+                            </StackPanel>
+                            <TextBlock Text="Le retour restaure le shell précédent et rouvre le bureau immédiatement. Retour d’urgence : Ctrl+Maj+F12."
+                                       Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                        </StackPanel>
+                    </Border>
                     <Border Background="#B91B2431" CornerRadius="16" Padding="24" Margin="0,0,0,16">
                         <StackPanel>
                             <TextBlock Text="Ambiance de l’interface" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,14"/>
@@ -274,8 +292,8 @@
                     <Border Background="#B91B2431" CornerRadius="16" Padding="24">
                         <StackPanel>
                             <TextBlock Text="Commandes" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,12"/>
-                            <TextBlock Text="Flèches : naviguer · Entrée : lancer · F5 : scanner · F11 : plein écran · Échap : accueil ou fenêtré · Ctrl+Q : quitter"
-                                       Foreground="{StaticResource MutedBrush}" FontSize="13"/>
+                            <TextBlock Text="Flèches : naviguer · Entrée : lancer · F5 : scanner · F11 : plein écran · Échap : accueil ou fenêtré · Ctrl+Q : quitter ou revenir au bureau · Ctrl+Maj+F12 : bureau Windows d’urgence"
+                                       Foreground="{StaticResource MutedBrush}" FontSize="13" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -285,7 +303,7 @@
         <Border Grid.Row="2" Background="#D9111722" BorderBrush="#2B3648" BorderThickness="0,1,0,0">
             <Grid Margin="24,0">
                 <TextBlock x:Name="StatusText" Text="Prêt." Foreground="{StaticResource MutedBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="AllAppli 1.1.0 · local et personnalisable" Foreground="{StaticResource MutedBrush}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                <TextBlock Text="AllAppli 1.2.0 · ton interface PC, locale et réversible" Foreground="{StaticResource MutedBrush}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
         </Border>
 

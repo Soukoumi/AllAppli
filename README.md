@@ -15,6 +15,7 @@ AllAppli est une interface Windows locale et personnalisable qui réunit jeux et
 - **Personnalisation** avec quatre ambiances (Nébuleuse, Minuit, Forêt et Braise) et trois couleurs d’accent (Lagune, Ambre et Corail).
 - **Démarrage automatique après la connexion Windows**, activable ou désactivable dans les réglages. AllAppli ne contourne pas l’écran de mot de passe et ne démarre pas avant l’ouverture de session.
 - **Mode PC complet réversible** : AllAppli peut devenir le shell de la session utilisateur à la place du bureau Explorer, avec restauration intégrée.
+- **Espace de travail intégré** : les fenêtres compatibles s’ouvrent dans AllAppli, avec onglets d’applications, retour à l’accueil sans fermeture et sortie en fenêtre indépendante.
 - **Plein écran ou fenêtré**, réduction et retour au bureau accessibles à tout moment en mode launcher.
 
 ## Mode PC complet
@@ -34,6 +35,20 @@ Pour revenir au bureau classique :
 Le retour restaure la configuration shell précédente, réactive le démarrage automatique si nécessaire, lance `explorer.exe` et ferme AllAppli. Si l’application ne peut plus s’ouvrir, utilise **Ctrl+Alt+Suppr > Gestionnaire des tâches > Exécuter une nouvelle tâche**, puis `explorer.exe`. La commande `"C:\chemin\AllAppli.exe" --restore-windows` restaure aussi la configuration sans ouvrir l’interface.
 
 **Important :** conserve `AllAppli.exe` dans un dossier stable avant d’activer ce mode. Si tu le déplaces, rouvre-le une fois depuis son nouvel emplacement pour actualiser la commande enregistrée, ou désactive d’abord le mode PC complet.
+
+## Espace de travail intégré
+
+En mode PC complet, le lancement d’un jeu ou d’une application ouvre automatiquement la vue **En cours**. AllAppli suit le processus, recherche sa fenêtre principale et tente de l’héberger dans sa propre interface, sans la barre de titre Windows classique.
+
+- **Onglets En cours** : passer d’une application à une autre.
+- **Accueil** : revenir à la bibliothèque sans fermer les applications.
+- **Fenêtrer** : sortir l’application active d’AllAppli sans la fermer.
+- **Fermer l’application** : envoyer une demande de fermeture normale, sans tuer le processus.
+- **Ctrl+Maj+F12** : raccourci global qui détache les fenêtres intégrées et restaure Windows, même lorsqu’une application a le focus clavier.
+
+Toutes les fenêtres ne supportent pas l’hébergement Win32. Les applications Microsoft Store, les lanceurs qui créent d’autres processus, certains jeux en plein écran exclusif et certains overlays peuvent rester en fenêtre indépendante. Dans ce cas, AllAppli affiche un état explicite et le bouton **Afficher la fenêtre indépendante** ; il ne prétend pas que l’intégration a réussi.
+
+Le retour au bureau Windows détache les applications encore intégrées et restaure leurs styles et positions d’origine avant de lancer Explorer.
 
 ## Commandes
 

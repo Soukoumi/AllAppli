@@ -18,6 +18,8 @@ public partial class MainWindow : Window
 {
     private readonly ObservableCollection<LauncherItem> games = [];
     private readonly ObservableCollection<LauncherItem> applications = [];
+    private readonly ObservableCollection<HostedAppSession> runningApps = [];
+    private readonly GlobalHotkeyService globalHotkey = new();
     private readonly DispatcherTimer clock = new();
     private readonly bool startedAutomatically;
     private readonly bool startedAsShell;
@@ -38,6 +40,10 @@ public partial class MainWindow : Window
         GameList.ItemsSource = games;
         AllGamesList.ItemsSource = games;
         AppsList.ItemsSource = applications;
+        RunningAppsList.ItemsSource = runningApps;
+        globalHotkey.RestoreRequested += (_, _) => _ = ReturnToWindowsAsync(confirm: false);
+        SourceInitialized += (_, _) => globalHotkey.Attach(this);
+        Closed += (_, _) => globalHotkey.Dispose();
         CollectionViewSource.GetDefaultView(games).Filter = item => Matches(item, SearchGames?.Text);
         CollectionViewSource.GetDefaultView(applications).Filter = item => Matches(item, SearchApps?.Text);
         clock.Interval = TimeSpan.FromSeconds(20);
@@ -145,6 +151,7 @@ public partial class MainWindow : Window
         {
             if (settings.PcShellEnabled || ShellService.IsConfigured())
                 ShellService.Restore(settings);
+            DetachAllSessions();
             ShellService.StartWindowsExplorer();
             RefreshSettingControls();
             StatusText.Text = "Bureau Windows restauré. Fermeture d’AllAppli…";
@@ -271,9 +278,11 @@ public partial class MainWindow : Window
         ? AllGamesList.SelectedItem as LauncherItem
         : GameList.SelectedItem as LauncherItem;
 
-    private LauncherItem? CurrentItem() => AppsView.Visibility == Visibility.Visible
-        ? AppsList.SelectedItem as LauncherItem
-        : SelectedGame();
+    private LauncherItem? CurrentItem() => WorkspaceView.Visibility == Visibility.Visible
+        ? null
+        : AppsView.Visibility == Visibility.Visible
+            ? AppsList.SelectedItem as LauncherItem
+            : SelectedGame();
 
     private void GameList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateHero(SelectedGame());
 
@@ -363,7 +372,7 @@ public partial class MainWindow : Window
         if (sender is ListBox list) Launch(list.SelectedItem as LauncherItem);
     }
 
-    private void Launch(LauncherItem? item)
+    private async void Launch(LauncherItem? item)
     {
         if (item is null)
         {
@@ -372,14 +381,178 @@ public partial class MainWindow : Window
         }
         try
         {
-            LaunchService.Launch(item);
+            var process = LaunchService.Launch(item);
             StatusText.Text = "Lancement de " + item.Name + "…";
+            if (!settings.PcShellEnabled) return;
+            if (process is null)
+            {
+                StatusText.Text = item.Name + " a été ouvert, mais Windows ne permet pas de suivre son processus.";
+                return;
+            }
+            await TrackProcessAsync(item, process);
         }
         catch (Exception ex)
         {
             StatusText.Text = "Lancement impossible : " + ex.Message;
             MessageBox.Show(this, "Impossible de lancer " + item.Name + ".\n\n" + ex.Message,
                 "AllAppli", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async Task TrackProcessAsync(LauncherItem item, System.Diagnostics.Process process)
+    {
+        var existing = runningApps.FirstOrDefault(session => session.Process.Id == process.Id);
+        if (existing is not null)
+        {
+            ShowWorkspace(existing);
+            return;
+        }
+
+        var session = new HostedAppSession { Item = item, Process = process };
+        runningApps.Add(session);
+        process.EnableRaisingEvents = true;
+        process.Exited += (_, _) => Dispatcher.BeginInvoke(() => RemoveExitedSession(session));
+        ShowWorkspace(session);
+
+        try
+        {
+            session.WindowHandle = await WindowHostingService.WaitForMainWindowAsync(process, TimeSpan.FromSeconds(25));
+            if (!runningApps.Contains(session) || process.HasExited) return;
+            if (session.WindowHandle == IntPtr.Zero)
+            {
+                session.Status = "Aucune fenêtre intégrable détectée. L’application reste ouverte séparément.";
+                RefreshWorkspace();
+                return;
+            }
+
+            var host = new NativeAppHost();
+            session.Host = host;
+            AppHostGrid.Children.Add(host);
+            session.Status = "Intégration de la fenêtre à AllAppli…";
+            RefreshWorkspace();
+            var ready = await Task.WhenAny(host.HandleReady, Task.Delay(5000));
+            if (ready != host.HandleReady || !runningApps.Contains(session))
+                throw new InvalidOperationException("La zone d’intégration n’a pas pu être créée.");
+
+            WindowHostingService.Embed(session, host);
+            session.Status = "Intégré à AllAppli. Utilise les onglets pour changer d’application.";
+            StatusText.Text = item.Name + " est ouvert dans ton espace de travail.";
+        }
+        catch (Exception ex)
+        {
+            if (session.Host is not null) AppHostGrid.Children.Remove(session.Host);
+            session.Host = null;
+            session.IsEmbedded = false;
+            session.Status = "Intégration impossible : " + ex.Message + " L’application reste disponible en fenêtre indépendante.";
+            StatusText.Text = item.Name + " est ouvert en fenêtre indépendante.";
+        }
+        finally
+        {
+            if (runningApps.Contains(session)) RefreshWorkspace();
+        }
+    }
+
+    private HostedAppSession? CurrentSession() => RunningAppsList.SelectedItem as HostedAppSession;
+
+    private void ShowWorkspace(HostedAppSession session)
+    {
+        RunningAppsList.SelectedItem = session;
+        ShowView("Workspace");
+        RefreshWorkspace();
+    }
+
+    private void RunningApps_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        RefreshWorkspace();
+        if (CurrentSession() is { IsEmbedded: true } session)
+            Dispatcher.BeginInvoke(() => WindowHostingService.Focus(session));
+    }
+
+    private void RefreshWorkspace()
+    {
+        var current = CurrentSession();
+        WorkspaceTitle.Text = current?.Name ?? "Espace de travail";
+        WorkspaceModeText.Text = current?.Status ?? "Lance une application pour l’ouvrir dans AllAppli.";
+        WorkspaceFallbackTitle.Text = current?.Name ?? "Aucune application en cours";
+        WorkspaceFallbackText.Text = current is null
+            ? "Lance un jeu ou une application : sa fenêtre s’ouvrira ici lorsqu’elle est compatible."
+            : current.Status;
+        WorkspaceFallback.Visibility = current?.IsEmbedded == true ? Visibility.Collapsed : Visibility.Visible;
+        FocusExternalButton.IsEnabled = current is not null && current.WindowHandle != IntPtr.Zero;
+        DetachAppButton.IsEnabled = current?.IsEmbedded == true;
+        CloseAppButton.IsEnabled = current is not null;
+        foreach (var session in runningApps)
+        {
+            if (session.Host is not null)
+                session.Host.Visibility = ReferenceEquals(session, current) && session.IsEmbedded ? Visibility.Visible : Visibility.Collapsed;
+        }
+        RunningAppsList.Items.Refresh();
+        NavWorkspace.Content = $"En cours ({runningApps.Count})";
+        NavWorkspace.Visibility = runningApps.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void RemoveExitedSession(HostedAppSession session)
+    {
+        if (!runningApps.Contains(session)) return;
+        if (session.Host is not null) AppHostGrid.Children.Remove(session.Host);
+        var wasCurrent = ReferenceEquals(session, CurrentSession());
+        runningApps.Remove(session);
+        session.Process.Dispose();
+        if (runningApps.Count > 0) RunningAppsList.SelectedIndex = 0;
+        if (wasCurrent && runningApps.Count == 0) ShowView("Home");
+        RefreshWorkspace();
+    }
+
+    private void DetachApp_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentSession() is not { IsEmbedded: true } session) return;
+        try
+        {
+            WindowHostingService.Detach(session);
+            if (session.Host is not null) AppHostGrid.Children.Remove(session.Host);
+            session.Host = null;
+            session.Status = "Application sortie d’AllAppli et disponible en fenêtre indépendante.";
+            RefreshWorkspace();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Impossible de sortir cette fenêtre d’AllAppli.\n\n" + ex.Message,
+                "Espace de travail", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void FocusExternal_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentSession() is { } session) WindowHostingService.Focus(session);
+    }
+
+    private async void CloseApp_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentSession() is not { } session) return;
+        try
+        {
+            var closed = WindowHostingService.RequestClose(session);
+            session.Status = closed ? "Fermeture de l’application…" : "L’application n’a pas accepté la demande de fermeture.";
+            RefreshWorkspace();
+            if (closed)
+            {
+                await Task.Delay(1500);
+                if (runningApps.Contains(session) && !session.Process.HasExited)
+                    StatusText.Text = session.Name + " est encore ouvert. Tu peux enregistrer ton travail puis réessayer.";
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Impossible de fermer l’application.\n\n" + ex.Message,
+                "Espace de travail", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void DetachAllSessions()
+    {
+        foreach (var session in runningApps.Where(session => session.IsEmbedded).ToList())
+        {
+            try { WindowHostingService.Detach(session); } catch { }
         }
     }
 
@@ -468,8 +641,9 @@ public partial class MainWindow : Window
         HomeView.Visibility = view == "Home" ? Visibility.Visible : Visibility.Collapsed;
         GamesView.Visibility = view == "Games" ? Visibility.Visible : Visibility.Collapsed;
         AppsView.Visibility = view == "Apps" ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceView.Visibility = view == "Workspace" ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = view == "Settings" ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var button in new[] { NavHome, NavGames, NavApps, NavSettings })
+        foreach (var button in new[] { NavHome, NavGames, NavApps, NavWorkspace, NavSettings })
         {
             var selected = button.Tag?.ToString() == view;
             button.Foreground = selected ? FindResource("TextBrush") as Brush : FindResource("MutedBrush") as Brush;
@@ -626,7 +800,7 @@ public partial class MainWindow : Window
         }
         if (e.Key == Key.Escape)
         {
-            if (GamesView.Visibility == Visibility.Visible || AppsView.Visibility == Visibility.Visible || SettingsView.Visibility == Visibility.Visible)
+            if (GamesView.Visibility == Visibility.Visible || AppsView.Visibility == Visibility.Visible || WorkspaceView.Visibility == Visibility.Visible || SettingsView.Visibility == Visibility.Visible)
                 ShowView("Home");
             else if (WindowState == WindowState.Maximized) Fullscreen_Click(sender, e);
             e.Handled = true;

@@ -113,6 +113,7 @@
                     <Button x:Name="NavHome" Tag="Home" Click="Nav_Click" Style="{StaticResource NavButton}" Content="Accueil"/>
                     <Button x:Name="NavGames" Tag="Games" Click="Nav_Click" Style="{StaticResource NavButton}" Content="Jeux"/>
                     <Button x:Name="NavApps" Tag="Apps" Click="Nav_Click" Style="{StaticResource NavButton}" Content="Applications"/>
+                    <Button x:Name="NavWorkspace" Tag="Workspace" Click="Nav_Click" Style="{StaticResource NavButton}" Content="En cours" Visibility="Collapsed"/>
                     <Button x:Name="NavSettings" Tag="Settings" Click="Nav_Click" Style="{StaticResource NavButton}" Content="Réglages"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -225,6 +226,53 @@
                 </ScrollViewer>
             </Grid>
 
+            <Grid x:Name="WorkspaceView" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <DockPanel Margin="0,0,0,12">
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                        <Button Content="Accueil" Tag="Home" Style="{StaticResource GhostButton}" Click="Nav_Click"/>
+                        <Button x:Name="DetachAppButton" Content="Fenêtrer" Style="{StaticResource GhostButton}" Margin="10,0,0,0" Click="DetachApp_Click" ToolTip="Sortir l’application d’AllAppli sans la fermer"/>
+                        <Button x:Name="CloseAppButton" Content="Fermer l’application" Style="{StaticResource GhostButton}" Margin="10,0,0,0" Click="CloseApp_Click" Foreground="{StaticResource DangerBrush}"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock x:Name="WorkspaceTitle" Text="Espace de travail" FontSize="27" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="WorkspaceModeText" Text="Tes applications ouvertes dans AllAppli." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+                <ListBox x:Name="RunningAppsList" Grid.Row="1" Height="66" Margin="0,0,0,10" ItemsPanel="{StaticResource HorizontalItems}"
+                         SelectionChanged="RunningApps_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Width="184" Height="50" Padding="12,7" Background="#1B2433" BorderBrush="#334158" BorderThickness="1" CornerRadius="10">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding ModeLabel}" FontSize="9" Foreground="{DynamicResource AccentBrush}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <Border Grid.Row="2" CornerRadius="16" Background="#05070B" BorderBrush="#3A4B5D" BorderThickness="1" ClipToBounds="True">
+                    <Grid>
+                        <Grid x:Name="AppHostGrid" ClipToBounds="True"/>
+                        <Grid x:Name="WorkspaceFallback" Background="#101722">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560" Margin="30">
+                                <TextBlock Text="ALLAPPLI · ESPACE DE TRAVAIL" Foreground="{DynamicResource AccentBrush}" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="WorkspaceFallbackTitle" Text="Aucune application en cours" FontSize="25" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,8" TextAlignment="Center"/>
+                                <TextBlock x:Name="WorkspaceFallbackText" Text="Lance un jeu ou une application : sa fenêtre s’ouvrira ici lorsqu’elle est compatible."
+                                           Foreground="{StaticResource MutedBrush}" FontSize="14" TextAlignment="Center"/>
+                                <Button x:Name="FocusExternalButton" Content="Afficher la fenêtre indépendante" Style="{StaticResource PrimaryButton}"
+                                        HorizontalAlignment="Center" Margin="0,20,0,0" Click="FocusExternal_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
+
             <ScrollViewer x:Name="SettingsView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <StackPanel MaxWidth="820">
                     <TextBlock Text="Réglages" FontSize="30" FontWeight="SemiBold"/>
@@ -253,8 +301,10 @@
                                 <Button x:Name="EnableShellButton" Content="Activer le mode PC complet" Style="{StaticResource PrimaryButton}" Click="EnableShell_Click"/>
                                 <Button x:Name="ReturnWindowsButton" Content="Revenir au bureau Windows" Style="{StaticResource GhostButton}" Margin="10,0,0,0" Click="ReturnWindows_Click"/>
                             </StackPanel>
-                            <TextBlock Text="Le retour restaure le shell précédent et rouvre le bureau immédiatement. Retour d’urgence : Ctrl+Maj+F12."
+                            <TextBlock Text="Les fenêtres compatibles s’ouvrent dans l’onglet En cours, avec changement d’application et retour à l’accueil sans fermeture. Le bouton Fenêtrer permet de sortir une application de l’espace AllAppli."
                                        Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                            <TextBlock Text="Le retour restaure le shell précédent, récupère les fenêtres intégrées et rouvre le bureau immédiatement. Retour d’urgence : Ctrl+Maj+F12."
+                                       Foreground="{StaticResource MutedBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
                         </StackPanel>
                     </Border>
                     <Border Background="#B91B2431" CornerRadius="16" Padding="24" Margin="0,0,0,16">
@@ -303,7 +353,7 @@
         <Border Grid.Row="2" Background="#D9111722" BorderBrush="#2B3648" BorderThickness="0,1,0,0">
             <Grid Margin="24,0">
                 <TextBlock x:Name="StatusText" Text="Prêt." Foreground="{StaticResource MutedBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="AllAppli 1.2.0 · ton interface PC, locale et réversible" Foreground="{StaticResource MutedBrush}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                <TextBlock Text="AllAppli 1.3.0 · ton espace PC, local et réversible" Foreground="{StaticResource MutedBrush}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
         </Border>
 

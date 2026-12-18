@@ -5,7 +5,7 @@ namespace AllAppli.Services;
 
 internal static class LaunchService
 {
-    internal static void Launch(LauncherItem item)
+    internal static Process? Launch(LauncherItem item)
     {
         if (string.IsNullOrWhiteSpace(item.LaunchTarget)) throw new InvalidOperationException("Aucune cible de lancement n’est enregistrée.");
         var isUri = item.LaunchTarget.Contains("://", StringComparison.Ordinal);
@@ -19,7 +19,7 @@ internal static class LaunchService
         };
         if (!string.IsNullOrWhiteSpace(item.WorkingDirectory) && Directory.Exists(item.WorkingDirectory))
             startInfo.WorkingDirectory = item.WorkingDirectory;
-        Process.Start(startInfo);
+        return Process.Start(startInfo);
     }
 
     internal static void OpenFolder(string path)

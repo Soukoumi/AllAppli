@@ -4,13 +4,15 @@ AllAppli est un launcher Windows local et personnalisable qui réunit jeux et ap
 
 ## Première application : le launcher
 
-- **Accueil immersif** avec sélection mise en avant, grande zone de lancement et bibliothèque horizontale.
+- **Cinématique de bienvenue** avec le nom de l’utilisateur Windows, activable et passable avec Entrée, Échap ou un bouton.
+- **Accueil immersif** avec sélection mise en avant, grande pochette, zone de lancement et bibliothèque horizontale.
 - **Jeux** détectés depuis Steam, Epic Games et GOG, avec prise en charge des anciens et nouveaux fichiers d’installation Epic.
-- **Pochettes Steam** lues depuis le cache local déjà présent sur le PC ; une tuile typographique est utilisée si aucune image locale n’est disponible.
+- **Pochettes officielles** lues depuis le cache local ou téléchargées depuis les domaines HTTPS de Steam et Epic, puis mises en cache.
+- **Images personnalisées** au format PNG, JPG ou BMP pour chaque jeu, avec retour possible à l’image automatique.
 - **Applications** détectées depuis les raccourcis du menu Démarrer, séparées des jeux.
 - **Ajouts manuels** d’exécutables et de raccourcis pour compléter la bibliothèque.
 - **Favoris et recherche** pour retrouver rapidement les éléments importants.
-- **Personnalisation** de la couleur d’accent : Lagune, Ambre ou Corail.
+- **Personnalisation** avec quatre ambiances (Nébuleuse, Minuit, Forêt et Braise) et trois couleurs d’accent (Lagune, Ambre et Corail).
 - **Démarrage automatique après la connexion Windows**, activable ou désactivable dans les réglages. AllAppli ne contourne pas l’écran de mot de passe et ne démarre pas avant l’ouverture de session.
 - **Plein écran ou fenêtré**, réduction et retour au bureau accessibles à tout moment.
 
@@ -35,7 +37,7 @@ Les réglages, ajouts manuels et favoris sont stockés localement dans :
 %LOCALAPPDATA%\AllAppli\settings.json
 ```
 
-Le scan reste local : AllAppli n’envoie pas la bibliothèque en ligne et ne demande aucun identifiant de boutique. Le démarrage automatique utilise la clé `Run` du compte Windows actuel et ne nécessite pas de droits administrateur.
+La détection reste locale et ne demande aucun identifiant de boutique. Le téléchargement des pochettes contacte uniquement les domaines HTTPS officiels nécessaires, sans transmettre la liste complète de la bibliothèque. Le démarrage automatique utilise la clé `Run` du compte Windows actuel et ne nécessite pas de droits administrateur.
 
 ## Compilation
 
@@ -49,7 +51,7 @@ L’exécutable généré est `publish\AllAppli.exe`. Pour activer le démarrage
 
 ## Limites de la première version
 
-- Les pochettes ne sont pas téléchargées : seules les images locales Steam sont utilisées.
+- Les pochettes en ligne sont limitées à 40 éléments par scan et aux domaines HTTPS officiels pris en charge. Une connexion est nécessaire lors du premier téléchargement ; ensuite le cache local est utilisé.
 - Les jeux Microsoft Store/Xbox ne sont pas encore détectés.
 - Les noms du nouveau format Epic reposent sur le dossier d’installation lorsque Epic ne fournit pas de nom d’affichage.
 - Les contrôles à la manette ne sont pas encore implémentés ; le clavier et la souris sont pris en charge.

@@ -288,7 +288,7 @@ internal static class GameLibraryService
 
     private static string VdfValue(string text, string key)
     {
-        var match = Regex.Match(text, $@"""{Regex.Escape(key)}""\s+""(?<value>(?:\\.|[^""])*)"""", RegexOptions.IgnoreCase);
+        var match = Regex.Match(text, $@"""{Regex.Escape(key)}""\s+""(?<value>(?:\\.|[^""])*)""", RegexOptions.IgnoreCase);
         return match.Success ? UnescapeVdf(match.Groups["value"].Value) : "";
     }
 

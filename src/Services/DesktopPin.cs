@@ -18,6 +18,11 @@ internal static class DesktopPin
     private const uint SwpNoMove = 0x0002;
     private const uint SwpNoActivate = 0x0010;
     private static readonly IntPtr HwndBottom = new(1);
+    private static readonly IntPtr HwndTopMost = new(-1);
+    private static readonly IntPtr HwndNoTopMost = new(-2);
+
+    // Pendant un « coup d'œil », les widgets passent devant les fenêtres.
+    internal static bool Peeking { get; set; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WindowPos
@@ -41,12 +46,23 @@ internal static class DesktopPin
 
     private static IntPtr Hook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (message != WmWindowPosChanging) return IntPtr.Zero;
+        if (message != WmWindowPosChanging || Peeking) return IntPtr.Zero;
         var position = Marshal.PtrToStructure<WindowPos>(lParam);
         position.HwndInsertAfter = HwndBottom;
         position.Flags &= ~SwpNoZOrder;
         Marshal.StructureToPtr(position, lParam, false);
         return IntPtr.Zero;
+    }
+
+    // Pendant le coup d'œil, le widget n'appartient plus au bureau pour pouvoir passer devant tout.
+    internal static void SetPeek(Window window, bool peek)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == IntPtr.Zero) return;
+        var desktop = peek ? IntPtr.Zero : FindWindow("Progman", null);
+        SetWindowLongPtr(handle, GwlpHwndParent, desktop);
+        SetWindowPos(handle, peek ? HwndTopMost : HwndNoTopMost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+        if (!peek) SetWindowPos(handle, HwndBottom, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]

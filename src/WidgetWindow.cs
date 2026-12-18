@@ -40,6 +40,7 @@ public sealed class WidgetWindow : Window
         if (!Store.Capture) SourceInitialized += (_, _) => DesktopPin.Pin(this);
         MouseLeftButtonDown += OnMouseDown;
         Closed += (_, _) => StopTimers();
+        Deactivated += (_, _) => Host.EndPeekIfOutside();
         Rebuild();
     }
 

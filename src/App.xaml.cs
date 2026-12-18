@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -15,6 +14,7 @@ public partial class App : Application
     private static Mutex? singleInstance;
     private readonly List<WidgetWindow> windows = [];
     private Forms.NotifyIcon? tray;
+    private HotkeyService? hotkey;
 
     internal WidgetBoard Board { get; private set; } = new();
 
@@ -43,11 +43,14 @@ public partial class App : Application
         }
         foreach (var config in Board.Widgets) Open(config);
         CreateTray();
+        hotkey = new HotkeyService(() => Peek(!DesktopPin.Peeking));
+        if (!e.Args.Contains("--autostart") && !Board.Locked) Peek(true);
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
         if (tray is not null) { tray.Visible = false; tray.Dispose(); }
+        hotkey?.Dispose();
         base.OnExit(e);
     }
 
@@ -78,6 +81,22 @@ public partial class App : Application
         windows.Remove(window);
         window.Close();
         Save();
+    }
+
+    // Coup d'œil : les widgets passent devant tout. On revient en cliquant ailleurs ou avec Ctrl+Alt+W.
+    internal void Peek(bool show)
+    {
+        DesktopPin.Peeking = show;
+        foreach (var window in windows) DesktopPin.SetPeek(window, show);
+        if (show) windows.LastOrDefault()?.Activate();
+    }
+
+    internal void EndPeekIfOutside()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (DesktopPin.Peeking && !windows.Any(w => w.IsActive) && !windows.Any(w => w.ContextMenu?.IsOpen == true)) Peek(false);
+        }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
     internal void SetLocked(bool locked)
@@ -124,14 +143,15 @@ public partial class App : Application
         tray = new Forms.NotifyIcon { Icon = TrayIcon(), Text = "AllAppli · tes widgets", Visible = true, ContextMenuStrip = menu };
         tray.MouseUp += (_, e) =>
         {
-            if (e.Button != Forms.MouseButtons.Left) return;
-            typeof(Forms.NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(tray, null);
+            if (e.Button == Forms.MouseButtons.Left) Peek(!DesktopPin.Peeking);
         };
     }
 
     private void FillTrayMenu(Forms.ContextMenuStrip menu)
     {
         menu.Items.Clear();
+        menu.Items.Add(new Forms.ToolStripMenuItem("Afficher les widgets    Ctrl+Alt+W", null, (_, _) => Peek(true)) { Font = new Drawing.Font(menu.Font, Drawing.FontStyle.Bold) });
+        menu.Items.Add(new Forms.ToolStripSeparator());
         var add = new Forms.ToolStripMenuItem("Ajouter un widget");
         foreach (var (type, name) in Widgets.Catalog)
             add.DropDownItems.Add(name, null, (_, _) => AddWidget(type, null));

@@ -50,18 +50,26 @@ public partial class App : Application
         Apps.Refresh(apps);
         BuildWindow();
         if (firstTime) { config.Save(); StartupService.SetEnabled(true); }
-        if (config.Replace == true) TakePlace();
+        // La barre de Windows se cache déjà toute seule : rien à régler, donc rien à demander.
+        if (config.Replace != true && !Config.Capture && WindowsBar.IsAutoHidden) { config.Replace = true; config.Save(); }
+        if (config.Replace == true || Config.Capture) Begin();
+        else Ask();
+
+        if (Config.Capture) return;
+        UpdateService.CleanUp();
+        if (config.AutoUpdate && !updated) CheckForUpdate();
+    }
+
+    private void Begin()
+    {
+        if (!Config.Capture) TakePlace();
         Put();
         window.Show();
+        WindowsBar.Watch(StayInFront);
         sound.Set(config.Sound);
         timer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => Tick(), Dispatcher);
         timer.Start();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
-
-        if (Config.Capture) return;
-        if (config.Replace is null) Ask();
-        UpdateService.CleanUp();
-        if (config.AutoUpdate && !updated) CheckForUpdate();
     }
 
     private void BuildWindow()
@@ -135,10 +143,7 @@ public partial class App : Application
         window.Left = 0;
         window.Width = SystemParameters.PrimaryScreenWidth;
         window.Height = BarView.Low + BarView.Head;
-        // Tant qu'on n'a pas dit oui, Manège se pose juste au-dessus de la barre de Windows.
-        var bottom = SystemParameters.PrimaryScreenHeight;
-        if (config.Replace != true) bottom -= WindowsBar.Height / Scale(window);
-        window.Top = bottom - window.Height;
+        window.Top = SystemParameters.PrimaryScreenHeight - window.Height;
         if (Config.Capture) window.Top = -5000;
     }
 
@@ -153,14 +158,15 @@ public partial class App : Application
     {
         if (message == 0x0021) { handled = true; return 3; } // Cliquer ne prend pas la main à la fenêtre ouverte.
         // L'explorateur Windows vient de redémarrer : il a oublié notre place.
-        if ((uint)message == TaskbarCreated && config.Replace == true) { reserved = 0; TakePlace(); Put(); }
+        if ((uint)message == TaskbarCreated && config.Replace == true) { reserved = 0; TakePlace(); Put(); WindowsBar.Watch(StayInFront); }
         return IntPtr.Zero;
     }
 
     // Laisse passer la vraie barre, pour ses petites icônes.
     internal void ShowWindowsBar()
     {
-        if (config.Replace == true) { yieldUntil = Environment.TickCount64 + 1500; view.Slide(true); }
+        yieldUntil = Environment.TickCount64 + 1500;
+        view.Slide(true);
         WindowsBar.WindowsKey(WindowsBar.B);
     }
 
@@ -180,7 +186,12 @@ public partial class App : Application
         if (ticks % 20 == 0) view.InvalidateVisual();   // L'heure.
         if (sound.Playing && config.Sound && ticks % 8 == 0) ReadColors();
         Hide();
-        if (ticks % 4 == 0 && window.IsVisible && menu is not { IsOpen: true } && Environment.TickCount64 > yieldUntil && !view.Away) Windows32.KeepOnTop(handle);
+        if (ticks % 4 == 0) StayInFront();
+    }
+
+    private void StayInFront()
+    {
+        if (window.IsVisible && menu is not { IsOpen: true } && Environment.TickCount64 > yieldUntil && !(view.Away && WindowsBar.IsOut)) Windows32.KeepOnTop(handle);
     }
 
     private async void ReadColors()
@@ -199,7 +210,6 @@ public partial class App : Application
         // Jeu ou vidéo en plein écran : plus rien du tout, même au bord.
         if (full && !view.Busy && window.IsVisible) window.Hide();
         else if (!full && !window.IsVisible) window.Show();
-        if (config.Replace != true) { view.Slide(false); return; }
 
         var now = Environment.TickCount64;
         var mouse = Windows32.Cursor();
@@ -300,26 +310,16 @@ public partial class App : Application
         else
         {
             m.Items.Add(Item("Le son remplit la barre", () => { config.Sound = !config.Sound; sound.Set(config.Sound); config.Save(); view.Wake(); }, config.Sound));
-            m.Items.Add(Item("À la place de la barre de Windows", () => SetReplace(config.Replace != true), config.Replace == true));
             m.Items.Add(Item("Ouvrir au démarrage du PC", () => StartupService.SetEnabled(!StartupService.IsEnabled()), StartupService.IsEnabled()));
             m.Items.Add(Item("Se mettre à jour toute seule", () => { config.AutoUpdate = !config.AutoUpdate; config.Save(); }, config.AutoUpdate));
             m.Items.Add(new Separator());
             m.Items.Add(Item("Gestionnaire des tâches", () => Windows32.Launch("taskmgr.exe")));
-            m.Items.Add(Item("Quitter Manège", Shutdown));
+            m.Items.Add(Item("Quitter et remettre la barre de Windows", Shutdown));
         }
         Open(m);
     }
 
-    private void SetReplace(bool replace)
-    {
-        config.Replace = replace;
-        config.Save();
-        if (replace) TakePlace(); else GiveBack();
-        Put();
-        view.Wake();
-    }
-
-    // La seule question, une seule fois : rien ne change dans Windows avant la réponse.
+    // La seule question, une seule fois : ni barre, ni changement dans Windows avant la réponse.
     private void Ask()
     {
         var box = new Window
@@ -337,10 +337,12 @@ public partial class App : Application
         });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         buttons.Children.Add(Button("Prendre la place", Color.FromRgb(0x8B, 0x7C, 0xFF), Color.FromRgb(0x14, 0x10, 0x2E), true));
-        buttons.Children.Add(Button("Garder les deux", Color.FromRgb(0x2A, 0x31, 0x4E), Colors.White, false));
+        buttons.Children.Add(Button("Pas maintenant", Color.FromRgb(0x2A, 0x31, 0x4E), Colors.White, false));
         text.Children.Add(buttons);
         box.Content = text;
-        // Fermer la fenêtre sans répondre ne change rien : la question reviendra au prochain lancement.
+        // Fermer sans répondre, ou « Pas maintenant » : Manège s'en va, et la question reviendra la prochaine fois.
+        var yes = false;
+        box.Closed += (_, _) => { if (yes) { config.Replace = true; config.Save(); Begin(); } else Shutdown(); };
         box.Show();
 
         Border Button(string label, Color back, Color front, bool answer)
@@ -350,7 +352,7 @@ public partial class App : Application
                 Background = new SolidColorBrush(back), CornerRadius = new CornerRadius(10), Padding = new Thickness(18, 10, 18, 11), Margin = new Thickness(0, 0, 10, 0), Cursor = Cursors.Hand,
                 Child = new TextBlock { Text = label, Foreground = new SolidColorBrush(front), FontWeight = FontWeights.SemiBold }
             };
-            b.MouseLeftButtonUp += (_, _) => { box.Close(); SetReplace(answer); };
+            b.MouseLeftButtonUp += (_, _) => { yes = answer; box.Close(); };
             return b;
         }
     }

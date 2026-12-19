@@ -11,8 +11,8 @@ namespace Manege;
 // Le dessin de la barre : le son au fond, les applis qui tournent, le dépôt et l'heure.
 internal sealed class BarView : FrameworkElement
 {
-    internal const double High = 44, Low = 48, Head = 66, Icon = 32, Step = 48;
-    private const double Margin10 = 10, StartWide = 46, QuickWide = 34, TrayWide = 28, ClockWide = 74, DepotStep = 34;
+    internal const double High = 48, Low = 48, Head = 66, Icon = 32, Step = 48;
+    private const double StartWide = 50, QuickWide = 34, TrayWide = 28, ClockWide = 74, DepotStep = 34;
     private const int DepotShown = 5;
 
     internal enum Zone { None, Start, Apps, Depot, Tray, Quick, Clock }
@@ -71,7 +71,7 @@ internal sealed class BarView : FrameworkElement
 
     // ——— Les places ———
 
-    private Rect Bar => new(Margin10, ActualHeight - 2 - High + hidden * (High + 6), Math.Max(0, ActualWidth - 2 * Margin10), High);
+    private Rect Bar => new(0, ActualHeight - High + hidden * (High + 2), ActualWidth, High);
     private double DepotWide => config.Depot.Count == 0 ? 64 : 10 + Math.Min(DepotShown, config.Depot.Count) * DepotStep;
     private double ClockLeft => Bar.Right - ClockWide - 6;
     private double QuickLeft => ClockLeft - QuickWide;
@@ -204,10 +204,11 @@ internal sealed class BarView : FrameworkElement
         if (ActualWidth < 400) return;
         Place();
         // Une couche invisible jusqu'en bas de l'écran : c'est elle qui fait revenir la barre quand la souris touche le bord.
-        dc.DrawRectangle(Touch, null, Away ? new Rect(0, ActualHeight - 2, ActualWidth, 2) : new Rect(Margin10, ActualHeight - Low, ActualWidth - 2 * Margin10, Low));
+        dc.DrawRectangle(Touch, null, Away ? new Rect(0, ActualHeight - 2, ActualWidth, 2) : new Rect(0, ActualHeight - Low, ActualWidth, Low));
         if (hidden >= 1) return;
         var bar = Bar;
-        dc.DrawRoundedRectangle(Back, null, bar, 14, 14);
+        // Collée en bas, d'un bord à l'autre : elle recouvre exactement la barre de Windows.
+        dc.DrawRectangle(Back, null, bar);
         DrawSound(dc, bar);
 
         if (over != Zone.None && over is not (Zone.Apps or Zone.Depot) && mouse is not null)
@@ -225,7 +226,7 @@ internal sealed class BarView : FrameworkElement
     {
         if (Array.TrueForAll(heights, h => h == 0)) return;
         var wide = bar.Width / heights.Length;
-        dc.PushClip(new RectangleGeometry(bar, 14, 14));
+        dc.PushClip(new RectangleGeometry(bar));
         for (var color = 0; color < 2; color++)
         {
             var shape = new StreamGeometry();
@@ -320,7 +321,7 @@ internal sealed class BarView : FrameworkElement
             var d = app.X - at;
             var size = Icon * (1 + 0.62 * Math.Exp(-d * d / 3000) * zoom);
             var x = app.X + Math.Tanh(d / 50) * 17 * zoom;
-            var bottom = bar.Bottom - 7;
+            var bottom = bar.Bottom - 8;
             var jump = Math.Abs(Math.Sin(app.Jump * 9)) * app.Jump * 12;
             if (edge < 1) dc.PushOpacity(edge);
             if (app.Active) dc.DrawRoundedRectangle(Soft, null, new Rect(x - 20, bar.Top + 3, 40, High - 6), 10, 10);
@@ -344,7 +345,7 @@ internal sealed class BarView : FrameworkElement
             name.Trimming = TextTrimming.CharacterEllipsis;
         }
         var center = Math.Clamp(apps[near].X + Math.Tanh((apps[near].X - at) / 50) * 17 * zoom, name.Width / 2 + 14, ActualWidth - name.Width / 2 - 14);
-        var label = new Rect(center - name.Width / 2 - 9, bar.Bottom - 7 - Icon * 1.62 - 31, name.Width + 18, 25);
+        var label = new Rect(center - name.Width / 2 - 9, bar.Bottom - 8 - Icon * 1.62 - 31, name.Width + 18, 25);
         dc.PushOpacity(Math.Clamp((zoom - 0.4) * 2, 0, 1));
         dc.DrawRoundedRectangle(Back, null, label, 8, 8);
         dc.DrawText(name, new Point(label.Left + 9, label.Top + (label.Height - name.Height) / 2));

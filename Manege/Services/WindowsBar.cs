@@ -48,6 +48,23 @@ internal static class WindowsBar
         SHAppBarMessage(Remove, ref data);
     }
 
+    internal static bool IsOut
+    {
+        get { GetWindowRect(FindWindow("Shell_TrayWnd", null), out var r); return r.Bottom - r.Top > 0 && r.Top < GetSystemMetrics(1) - 8; }
+    }
+
+    private static WinEventProc? watcher;
+    private static IntPtr watch;
+
+    // Prévient dès que la barre de Windows bouge, pour que Manège repasse devant sans attendre.
+    internal static void Watch(Action moved)
+    {
+        if (watch != IntPtr.Zero) UnhookWinEvent(watch);
+        var bar = FindWindow("Shell_TrayWnd", null);
+        watcher = (_, _, hwnd, item, _, _, _) => { if (hwnd == bar && item == 0) moved(); };
+        watch = SetWinEventHook(0x8002, 0x800B, IntPtr.Zero, watcher, 0, GetWindowThreadProcessId(bar, IntPtr.Zero), 0);
+    }
+
     private static AppBarData Data(IntPtr window) => new() { Size = Marshal.SizeOf<AppBarData>(), Window = window };
 
     internal const byte B = 0x42, A = 0x41, N = 0x4E;
@@ -66,5 +83,10 @@ internal static class WindowsBar
     [DllImport("shell32.dll")] private static extern nint SHAppBarMessage(uint message, ref AppBarData data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string? title);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect32 rect);
+    private delegate void WinEventProc(IntPtr hook, uint what, IntPtr hwnd, int item, int child, uint thread, uint time);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEventProc proc, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
 }

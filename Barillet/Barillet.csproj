@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Barillet</AssemblyName>
+    <RootNamespace>Barillet</RootNamespace>
+    <Version>1.0.0</Version>
+    <!-- Barillet reste ouvert toute la journée : on préfère peu de mémoire à la vitesse de calcul. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <Product>Barillet</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Description>Tes fenêtres sur un rouleau qui tourne avec la molette.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Le code partagé entre les applis. -->
+    <Compile Include="..\Commun\*.cs" LinkBase="Commun" />
+  </ItemGroup>
+</Project>

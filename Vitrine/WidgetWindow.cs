@@ -429,6 +429,7 @@ public sealed class WidgetWindow : Window
             case "music":
                 menu.Items.Add(Toggle("Pochette", "cover", "oui"));
                 menu.Items.Add(Toggle("Boutons", "controls", "oui"));
+                menu.Items.Add(Toggle("Durée du morceau", "time", "oui"));
                 break;
         }
         menu.Items.Add(new Separator());

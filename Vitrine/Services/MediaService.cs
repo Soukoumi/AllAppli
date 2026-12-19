@@ -3,7 +3,18 @@ using Windows.Media.Control;
 
 namespace Vitrine.Services;
 
-internal sealed record NowPlaying(string Title, string Artist, bool Playing);
+internal sealed record NowPlaying(string Title, string Artist, bool Playing, TimeSpan At, TimeSpan Length, DateTimeOffset Read)
+{
+    // Les lecteurs ne donnent leur position que de temps en temps : entre deux, on compte nous-mêmes.
+    internal TimeSpan Position
+    {
+        get
+        {
+            var now = Playing ? At + (DateTimeOffset.Now - Read) : At;
+            return now < TimeSpan.Zero ? TimeSpan.Zero : now > Length ? Length : now;
+        }
+    }
+}
 
 // La musique en cours dans n'importe quel lecteur (Spotify, navigateur, Deezer…), via Windows.
 internal static class MediaService
@@ -25,7 +36,9 @@ internal static class MediaService
             var properties = await session.TryGetMediaPropertiesAsync();
             if (string.IsNullOrWhiteSpace(properties.Title)) return null;
             var playing = session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-            return new NowPlaying(properties.Title, properties.Artist ?? "", playing);
+            var time = session.GetTimelineProperties();
+            var read = time.LastUpdatedTime.Year > 2000 ? time.LastUpdatedTime : DateTimeOffset.Now;
+            return new NowPlaying(properties.Title, properties.Artist ?? "", playing, time.Position - time.StartTime, time.EndTime - time.StartTime, read);
         }
         catch { return null; }
     }

@@ -770,6 +770,33 @@ internal static class Widgets
 
     // ---------- Musique ----------
 
+    private static string Minutes(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t:mm\\:ss}" : $"{(int)t.TotalMinutes}:{t:ss}";
+
+    // Le temps se met à droite, sur la même ligne : le widget garde sa taille.
+    private static Grid Beside(FrameworkElement main, TextBlock time)
+    {
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(time, 1);
+        row.Children.Add(main);
+        row.Children.Add(time);
+        return row;
+    }
+
+    // La ligne d'avancement, tout en bas du widget.
+    private static Grid Progress(Theme theme, double k, ColumnDefinition done, ColumnDefinition rest)
+    {
+        var track = new Grid { Height = 3 * k, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, -11 * k), Visibility = Visibility.Collapsed };
+        track.ColumnDefinitions.Add(done);
+        track.ColumnDefinitions.Add(rest);
+        var back = new Border { Background = theme.Muted, Opacity = 0.3, CornerRadius = new CornerRadius(1.5 * k) };
+        Grid.SetColumnSpan(back, 2);
+        track.Children.Add(back);
+        track.Children.Add(new Border { Background = theme.Accent, CornerRadius = new CornerRadius(1.5 * k) });
+        return track;
+    }
+
     private static FrameworkElement Music(WidgetWindow window)
     {
         var config = window.Config;
@@ -779,14 +806,35 @@ internal static class Widgets
         var showControls = config.Get("controls", "oui") == "oui";
         var placeholder = G("#FF6FA5", "#8B7CFF");
         var note = Icon("", 30 * k, Brushes.White);
-        var cover = new Border { Width = 78 * k, Height = 78 * k, CornerRadius = new CornerRadius(Math.Min(18 * k, look.Radius)), Background = placeholder, Child = note };
+        var side = (showControls ? 78 : 54) * k;
+        var cover = new Border { Width = side, Height = side, CornerRadius = new CornerRadius(Math.Min(18 * k, look.Radius)), Background = placeholder, Child = note };
         var title = Text("Rien en lecture", 17 * k, theme.Foreground, FontWeights.Bold);
         var artist = Text("Lance une musique", 13 * k, theme.Muted, FontWeights.Normal);
         var play = Icon("", 18 * k, theme.OnAccent);
+        var showTime = config.Get("time", "oui") == "oui";
+        var time = Text("", 12.5 * k, theme.Muted, FontWeights.SemiBold);
+        time.VerticalAlignment = VerticalAlignment.Center;
+        time.HorizontalAlignment = HorizontalAlignment.Right;
+        var done = new ColumnDefinition { Width = new GridLength(0, GridUnitType.Star) };
+        var rest = new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) };
+        var track = Progress(theme, k, done, rest);
+        NowPlaying? current = null;
+        void Tick()
+        {
+            // Une radio ou un direct n'a pas de durée : on n'affiche rien.
+            var known = showTime && current is { Length.TotalSeconds: >= 1 };
+            time.Visibility = track.Visibility = known ? Visibility.Visible : Visibility.Collapsed;
+            if (!known) return;
+            var position = current!.Position;
+            time.Text = $"{Minutes(position)} / {Minutes(current.Length)}";
+            var share = position / current.Length;
+            (done.Width, rest.Width) = (new GridLength(share, GridUnitType.Star), new GridLength(1 - share, GridUnitType.Star));
+        }
         var last = "";
         async void Refresh()
         {
-            var now = await MediaService.GetAsync();
+            var now = current = await MediaService.GetAsync();
+            Tick();
             if (now is null)
             {
                 title.Text = "Rien en lecture";
@@ -808,18 +856,18 @@ internal static class Widgets
 
         var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(showCover ? 16 * k : 4 * k, 0, 0, 0) };
         texts.Children.Add(title);
-        texts.Children.Add(artist);
+        texts.Children.Add(showControls ? artist : Beside(artist, time));
         if (showControls)
         {
             Brush arrows = theme.Foreground;
             try { if (config.Get("arrows", "") is { Length: > 0 } chosen) arrows = B(chosen); } catch (FormatException) { }
-            var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8 * k, 0, 0) };
+            var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3 * k, 0, 0) };
             controls.Children.Add(Tap(Icon("", 15 * k, arrows), 34 * k, Brushes.Transparent, () => Do(MediaService.PreviousAsync)));
             var playButton = Tap(play, 38 * k, theme.Accent, () => Do(MediaService.PlayPauseAsync));
             playButton.Margin = new Thickness(6 * k, 0, 6 * k, 0);
             controls.Children.Add(playButton);
             controls.Children.Add(Tap(Icon("", 15 * k, arrows), 34 * k, Brushes.Transparent, () => Do(MediaService.NextAsync)));
-            texts.Children.Add(controls);
+            texts.Children.Add(Beside(controls, time));
         }
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -827,8 +875,11 @@ internal static class Widgets
         if (showCover) grid.Children.Add(cover);
         Grid.SetColumn(texts, 1);
         grid.Children.Add(texts);
+        Grid.SetColumnSpan(track, 2);
+        grid.Children.Add(track);
         Refresh();
         window.Every(TimeSpan.FromSeconds(2), Refresh);
+        if (showTime) window.Every(TimeSpan.FromSeconds(1), Tick);
         return Card((showCover ? 380 : 300) * k, (showControls ? 126 : 96) * k, grid, 20 * k);
     }
 }

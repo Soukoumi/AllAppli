@@ -42,6 +42,7 @@ public sealed class WidgetBoard
     public bool FirstRunDone { get; set; }
     public bool BehindIcons { get; set; }
     public int Version { get; set; }
+    public bool AutoUpdate { get; set; } = true;
     // Raccourcis du bureau rangés dans un groupe, donc masqués par Vitrine. À remettre quand ils en sortent.
     public List<string> HiddenByVitrine { get; set; } = [];
 }

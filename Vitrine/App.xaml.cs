@@ -25,6 +25,10 @@ public partial class App : Application
     {
         base.OnStartup(e);
         singleInstance = new Mutex(true, "Vitrine-Widgets-Soukoumi", out var isNew);
+        var updated = e.Args.Contains(UpdateService.Argument);
+        // Après une mise à jour, l'ancienne version finit de se fermer.
+        if (!isNew && updated)
+            try { isNew = singleInstance.WaitOne(TimeSpan.FromSeconds(20)); } catch (AbandonedMutexException) { isNew = true; }
         var asked = e.Args.Length >= 2 && e.Args[0] == ShellMenu.Argument ? e.Args[1] : null;
         if (!isNew && !Store.Capture)
         {
@@ -74,8 +78,19 @@ public partial class App : Application
         if (asked is not null) AddFromDesktop(asked);
         iconDrag.Tick += (_, _) => WatchIconDrag();
         iconDrag.Start();
+        UpdateService.CleanUp();
+        if (updated) tray?.ShowBalloonTip(5000, "Vitrine est à jour", "Tu as les dernières nouveautés.", Forms.ToolTipIcon.None);
+        else if (Board.AutoUpdate) CheckForUpdate();
         hotkey = new HotkeyService(() => Peek(!DesktopPin.Peeking));
         if (!e.Args.Contains("--autostart") && asked is null && !Board.Locked) Peek(true);
+    }
+
+    private async void CheckForUpdate()
+    {
+        if (!await UpdateService.RunAsync() || quitting) return;
+        // Les icônes rangées dans un groupe restent masquées : la nouvelle version les reprend.
+        quitting = sessionEnding = true;
+        Shutdown();
     }
 
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
@@ -589,6 +604,7 @@ public partial class App : Application
         {
             try { StartupService.SetEnabled(!StartupService.IsEnabled()); } catch { }
         }) { Checked = startup });
+        menu.Items.Add(new Forms.ToolStripMenuItem("Se mettre à jour tout seul", null, (_, _) => { Board.AutoUpdate = !Board.AutoUpdate; Save(); }) { Checked = Board.AutoUpdate });
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Quitter Vitrine", null, (_, _) => { quitting = true; Shutdown(); });
     }

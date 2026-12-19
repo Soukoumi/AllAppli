@@ -1,12 +1,12 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using AllAppli.Models;
-using AllAppli.Services;
+using Vitrine.Models;
+using Vitrine.Services;
 using Forms = System.Windows.Forms;
 using Drawing = System.Drawing;
 
-namespace AllAppli;
+namespace Vitrine;
 
 // Pas de fenêtre principale : juste des widgets sur le bureau et une icône près de l'horloge.
 public partial class App : Application
@@ -15,13 +15,15 @@ public partial class App : Application
     private readonly List<WidgetWindow> windows = [];
     private Forms.NotifyIcon? tray;
     private HotkeyService? hotkey;
+    private bool quitting;
+    private int quickLosses;
 
     internal WidgetBoard Board { get; private set; } = new();
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        singleInstance = new Mutex(true, "AllAppli-Widgets-Soukoumi", out var isNew);
+        singleInstance = new Mutex(true, "Vitrine-Widgets-Soukoumi", out var isNew);
         if (!isNew && !Store.Capture)
         {
             Shutdown();
@@ -29,6 +31,8 @@ public partial class App : Application
         }
 
         Board = Store.Capture ? new WidgetBoard() : Store.Load();
+        DesktopPin.BehindIcons = Board.BehindIcons;
+        try { StartupService.MigrateOldEntry(); } catch { }
         if (!Board.FirstRunDone)
         {
             Board.Widgets.AddRange(DefaultWidgets());
@@ -47,6 +51,12 @@ public partial class App : Application
         if (!e.Args.Contains("--autostart") && !Board.Locked) Peek(true);
     }
 
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        quitting = true;
+        base.OnSessionEnding(e);
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         if (tray is not null) { tray.Visible = false; tray.Dispose(); }
@@ -61,6 +71,21 @@ public partial class App : Application
         KeepOnScreen(config);
         var window = new WidgetWindow(config);
         windows.Add(window);
+        // Si Windows détruit le widget (l'explorateur redémarre par exemple), on le remet.
+        window.Closed += (_, _) =>
+        {
+            windows.Remove(window);
+            if (window.Removing || quitting || Store.Capture) return;
+            // Si Windows détruit les widgets juste après les avoir posés derrière les icônes,
+            // on arrête ce mode pour cette session au lieu de les perdre.
+            if (DesktopPin.BehindIcons && DateTime.Now - window.Opened < TimeSpan.FromSeconds(15) && ++quickLosses >= 3)
+                DesktopPin.BehindIcons = false;
+            Dispatcher.InvokeAsync(async () =>
+            {
+                await Task.Delay(2500);
+                if (!quitting && Board.Widgets.Contains(config) && windows.All(w => w.Config != config)) Open(config);
+            });
+        };
         window.Show();
         return window;
     }
@@ -75,9 +100,75 @@ public partial class App : Application
         Open(config);
     }
 
+    internal void Duplicate(WidgetConfig source)
+    {
+        var copy = System.Text.Json.JsonSerializer.Deserialize<WidgetConfig>(System.Text.Json.JsonSerializer.Serialize(source))!;
+        copy.Id = Guid.NewGuid().ToString("N");
+        copy.X += 40;
+        copy.Y += 40;
+        Board.Widgets.Add(copy);
+        Save();
+        Open(copy);
+    }
+
+    // ---------- Groupes d'applis ----------
+
+    internal void TryGroup(WidgetWindow dropped)
+    {
+        var center = new Point(dropped.Left + dropped.ActualWidth / 2, dropped.Top + dropped.ActualHeight / 2);
+        var target = windows.FirstOrDefault(w => w != dropped
+            && (w.Config.Type == "group" || w.Config.Type == "shortcut" && w.Config.Target is not null)
+            && new Rect(w.Left, w.Top, w.ActualWidth, w.ActualHeight).Contains(center));
+        if (target is null) return;
+        if (target.Config.Type == "group")
+        {
+            if (!target.Config.Targets.Contains(dropped.Config.Target!)) target.Config.Targets.Add(dropped.Config.Target!);
+            RemoveWidget(dropped);
+            target.Rebuild();
+            Save();
+            return;
+        }
+        var group = new WidgetConfig { Type = "group", X = target.Config.X, Y = target.Config.Y, Theme = "Verre" };
+        group.Targets.Add(target.Config.Target!);
+        if (!group.Targets.Contains(dropped.Config.Target!)) group.Targets.Add(dropped.Config.Target!);
+        RemoveWidget(dropped);
+        RemoveWidget(target);
+        Board.Widgets.Add(group);
+        Save();
+        Open(group);
+    }
+
+    internal void RemoveFromGroup(WidgetWindow group, string app)
+    {
+        group.Config.Targets.Remove(app);
+        AddShortcut(app, group.Config.X + group.ActualWidth, group.Config.Y);
+        if (group.Config.Targets.Count == 1) Ungroup(group);
+        else { group.Rebuild(); Save(); }
+    }
+
+    internal void Ungroup(WidgetWindow group)
+    {
+        var x = group.Config.X;
+        foreach (var app in group.Config.Targets)
+        {
+            AddShortcut(app, x, group.Config.Y);
+            x += 150;
+        }
+        RemoveWidget(group);
+    }
+
+    private void AddShortcut(string app, double x, double y)
+    {
+        var config = new WidgetConfig { Type = "shortcut", Target = app, X = x, Y = y };
+        Board.Widgets.Add(config);
+        Save();
+        Open(config);
+    }
+
     internal void RemoveWidget(WidgetWindow window)
     {
         Board.Widgets.Remove(window.Config);
+        window.Removing = true;
         windows.Remove(window);
         window.Close();
         Save();
@@ -90,7 +181,7 @@ public partial class App : Application
     internal void Peek(bool show)
     {
         DesktopPin.Peeking = show;
-        foreach (var window in windows) DesktopPin.SetPeek(window, show);
+        foreach (var window in windows.ToList()) window.Place();
         if (show)
         {
             peekWatch.Tick -= WatchPeek;
@@ -146,7 +237,7 @@ public partial class App : Application
         var menu = new Forms.ContextMenuStrip();
         FillTrayMenu(menu);
         menu.Opening += (_, _) => FillTrayMenu(menu);
-        tray = new Forms.NotifyIcon { Icon = TrayIcon(), Text = "AllAppli · tes widgets", Visible = true, ContextMenuStrip = menu };
+        tray = new Forms.NotifyIcon { Icon = TrayIcon(), Text = "Vitrine · tes widgets", Visible = true, ContextMenuStrip = menu };
         tray.MouseUp += (_, e) =>
         {
             if (e.Button == Forms.MouseButtons.Left) Peek(!DesktopPin.Peeking);
@@ -163,6 +254,14 @@ public partial class App : Application
             add.DropDownItems.Add(name, null, (_, _) => AddWidget(type, null));
         menu.Items.Add(add);
         menu.Items.Add(new Forms.ToolStripMenuItem("Verrouiller les widgets", null, (_, _) => SetLocked(!Board.Locked)) { Checked = Board.Locked });
+        menu.Items.Add(new Forms.ToolStripMenuItem("Derrière les icônes du bureau", null, (_, _) =>
+        {
+            Board.BehindIcons = !Board.BehindIcons;
+            DesktopPin.BehindIcons = Board.BehindIcons;
+        try { StartupService.MigrateOldEntry(); } catch { }
+            Save();
+            foreach (var window in windows.ToList()) window.Place();
+        }) { Checked = Board.BehindIcons });
         var startup = false;
         try { startup = StartupService.IsEnabled(); } catch { }
         menu.Items.Add(new Forms.ToolStripMenuItem("Lancer avec Windows", null, (_, _) =>
@@ -170,7 +269,7 @@ public partial class App : Application
             try { StartupService.SetEnabled(!StartupService.IsEnabled()); } catch { }
         }) { Checked = startup });
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Quitter AllAppli", null, (_, _) => Shutdown());
+        menu.Items.Add("Quitter Vitrine", null, (_, _) => { quitting = true; Shutdown(); });
     }
 
     private static Drawing.Icon TrayIcon()
@@ -211,10 +310,27 @@ public partial class App : Application
     {
         var area = SystemParameters.WorkArea;
         var wallpaper = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"Web\Wallpaper\Windows\img0.jpg");
-        Board.Widgets.Add(new WidgetConfig { Type = "notes", X = area.Left + 40, Y = area.Top + 40, Text = "Acheter du pain\nAppeler Léo à 18 h" });
-        Board.Widgets.Add(new WidgetConfig { Type = "photo", X = area.Left + 360, Y = area.Top + 40, Image = File.Exists(wallpaper) ? wallpaper : null, Theme = "Clair" });
-        Board.Widgets.Add(new WidgetConfig { Type = "shortcut", X = area.Left + 40, Y = area.Top + 320, Target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "notepad.exe"), Theme = "Océan" });
-        Board.Widgets.Add(new WidgetConfig { Type = "clock", X = area.Left + 220, Y = area.Top + 320, Theme = "Rose", Size = "S" });
+        var polaroid = new WidgetConfig { Type = "photo", X = area.Left + 360, Y = area.Top + 30, Image = File.Exists(wallpaper) ? wallpaper : null };
+        polaroid.Set("frame", "Polaroid");
+        polaroid.Set("caption", "Vacances 2026");
+        polaroid.Set("tilt", "-6");
+        Board.Widgets.Add(polaroid);
+        var notes = new WidgetConfig { Type = "notes", X = area.Left + 40, Y = area.Top + 40, Text = "Acheter du pain\nAppeler Léo à 18 h", Theme = "Soleil", Font = "Fun", Corner = "Bulle" };
+        notes.Set("title", "À faire");
+        Board.Widgets.Add(notes);
+        Board.Widgets.Add(new WidgetConfig { Type = "shortcut", X = area.Left + 40, Y = area.Top + 330, Target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "notepad.exe") });
+        var round = new WidgetConfig { Type = "photo", X = area.Left + 200, Y = area.Top + 330, Image = File.Exists(wallpaper) ? wallpaper : null, Size = "S" };
+        round.Set("shape", "Rond");
+        Board.Widgets.Add(round);
+        var clock = new WidgetConfig { Type = "clock", X = area.Left + 40, Y = area.Top + 560, Background = File.Exists(wallpaper) ? wallpaper : null, Font = "Compacte" };
+        clock.Set("seconds", "oui");
+        Board.Widgets.Add(clock);
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        var group = new WidgetConfig { Type = "group", X = area.Left + 520, Y = area.Top + 220, Theme = "Verre" };
+        group.Targets.AddRange([Path.Combine(system, "notepad.exe"), Path.Combine(system, "calc.exe"), Path.Combine(system, "cmd.exe"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")]);
+        group.Set("name", "Outils");
+        Board.Widgets.Add(group);
+        Board.Widgets.Add(new WidgetConfig { Type = "calendar", X = area.Left + 720, Y = area.Top + 420, Theme = "Perso", CustomColor = "#1FA37A", Corner = "Carré" });
         foreach (var config in Board.Widgets)
         {
             var window = new WidgetWindow(config) { Left = config.X - 40000, Top = config.Y };

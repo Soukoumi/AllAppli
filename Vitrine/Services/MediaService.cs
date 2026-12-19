@@ -1,7 +1,7 @@
 using System.Windows.Media.Imaging;
 using Windows.Media.Control;
 
-namespace AllAppli.Services;
+namespace Vitrine.Services;
 
 internal sealed record NowPlaying(string Title, string Artist, bool Playing);
 

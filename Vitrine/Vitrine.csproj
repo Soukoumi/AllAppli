@@ -7,10 +7,11 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>AllAppli</AssemblyName>
-    <RootNamespace>AllAppli</RootNamespace>
+    <AssemblyName>Vitrine</AssemblyName>
+    <RootNamespace>Vitrine</RootNamespace>
     <Version>1.0.0</Version>
-    <Product>AllAppli</Product>
+    <Product>Vitrine</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <Description>Des widgets posés directement sur ton bureau Windows.</Description>
   </PropertyGroup>
   <ItemGroup>

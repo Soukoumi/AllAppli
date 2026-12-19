@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-namespace AllAppli.Services;
+namespace Vitrine.Services;
 
 internal static class ImageService
 {

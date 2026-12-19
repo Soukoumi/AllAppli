@@ -818,6 +818,11 @@ internal static class Widgets
         var done = new ColumnDefinition { Width = new GridLength(0, GridUnitType.Star) };
         var rest = new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) };
         var track = Progress(theme, k, done, rest);
+        // Sur une carte très ronde, la ligne se raccourcit pour rester dans l'arrondi.
+        var bend = Math.Min(look.Radius, (showControls ? 63 : 48) * k);
+        var lift = Math.Min(9 * k, bend);
+        var inset = Math.Max(0, bend - Math.Sqrt(bend * bend - (bend - lift) * (bend - lift)) + 8 * k - 20 * k);
+        track.Margin = new Thickness(inset, 0, inset, -11 * k);
         NowPlaying? current = null;
         void Tick()
         {

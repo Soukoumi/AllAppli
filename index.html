@@ -199,16 +199,16 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
         <div><a class="bouton" data-appli="Barillet" href="https://github.com/Soukoumi/AllAppli/releases/download/Barillet-v1.0.0/Barillet.exe">Télécharger Barillet</a><span class="taille">Windows 10 et 11, environ 160 Mo</span></div>
       </div>
       <div class="scene" id="barillet-essai"><div id="devant"></div><div id="rouleau"></div><button id="ouvre">Ouvrir le rouleau</button></div>
-      <p class="aide">Essaie : ouvre le rouleau, fais-le tourner avec la molette ou les flèches du clavier, puis clique au milieu.</p>
+      <p class="aide">Essaie : clique avec la molette dans l’image, tourne, puis reclique. Le bouton et les flèches du clavier marchent aussi.</p>
       <div class="infos">
         <div>
           <h3>Ce que ça fait</h3>
           <ul>
-            <li>Garde la molette appuyée : tes fenêtres ouvertes arrivent sur un rouleau, en direct</li>
-            <li>Tourne, lâche : celle du milieu passe devant</li>
-            <li>Pousse la souris à gauche pour retrouver les copies de Poche, et colle-en une</li>
+            <li>Un clic sur la molette : tes fenêtres ouvertes arrivent sur un rouleau, en direct</li>
+            <li>Tourne, puis reclique : celle du milieu passe devant</li>
+            <li>« Copies », en bas du rouleau, montre celles de Poche : choisis-en une pour la coller</li>
             <li>Une petite croix ferme la fenêtre choisie</li>
-            <li>Le clic court de la molette marche comme avant, et rien ne s’ouvre dans les jeux en plein écran</li>
+            <li>Garde la molette appuyée un instant pour son clic habituel (ouvrir un lien à part, fermer un onglet). Rien ne s’ouvre dans les jeux en plein écran</li>
           </ul>
         </div>
         <div>
@@ -299,9 +299,10 @@ function choisit(){const f=F[mod(Math.round(but))];devant.style.background=f[1];
 r.tabIndex=-1;r.setAttribute('role','group');r.setAttribute('aria-label','Rouleau des fenêtres : flèches pour tourner, Entrée pour choisir');r.style.outline='none';
 o.onclick=()=>{montre(true);r.focus({preventScroll:true})};
 r.addEventListener('keydown',k=>{if(k.key==='ArrowDown'||k.key==='ArrowUp'){k.preventDefault();tourne(k.key==='ArrowDown'?1:-1)}else if(k.key==='Enter'){k.preventDefault();choisit()}else if(k.key==='Escape'){montre(false);o.focus({preventScroll:true})}});
-r.addEventListener('wheel',w=>{w.preventDefault();tourne(Math.sign(w.deltaY))},{passive:false});
+e.addEventListener('wheel',w=>{if(!r.classList.contains('la'))return;w.preventDefault();tourne(Math.sign(w.deltaY))},{passive:false});
 let dy=null;r.addEventListener('touchstart',t=>{dy=t.touches[0].clientY},{passive:true});r.addEventListener('touchmove',t=>{t.preventDefault();const d=dy-t.touches[0].clientY;if(Math.abs(d)>45){tourne(Math.sign(d));dy=t.touches[0].clientY}},{passive:false});
-e.addEventListener('pointerdown',p=>{if(p.target===devant||p.target===e)montre(false)});
+e.addEventListener('pointerdown',p=>{if(p.button===0&&(p.target===devant||p.target===e))montre(false)});
+e.addEventListener('mousedown',m=>{if(m.button!==1)return;m.preventDefault();r.classList.contains('la')?choisit():montre(true)});
 but=pos=1;choisitSansFocus();function choisitSansFocus(){devant.style.background=F[1][1];devant.textContent=F[1][0];dessine()}})();
 // Chaque bouton pointe vers la dernière version publiée de son appli ; sinon le lien écrit dans la page sert.
 fetch('https://api.github.com/repos/Soukoumi/AllAppli/releases?per_page=100').then(r=>r.ok?r.json():[]).then(l=>{

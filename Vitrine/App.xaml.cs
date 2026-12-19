@@ -212,6 +212,10 @@ public partial class App : Application
     // Repère le moment où l'on traîne une icône de Windows, pour préparer les autres à la recevoir.
     private void WatchIconDrag()
     {
+        // Un clic ailleurs range les coins.
+        var down = DesktopIcons.MouseDown;
+        if (down && !wasDown && selected is { IsMouseOver: false }) Select(null);
+        wasDown = down;
         if (!DesktopIcons.MouseDown)
         {
             if (pressed is not null) released = DateTime.Now;
@@ -314,6 +318,34 @@ public partial class App : Application
         var best = xs.SelectMany(x => ys.Select(y => new Point(x, y))).Where(p => Free(p.X, p.Y))
             .OrderBy(p => Math.Pow(p.X - card.X, 2) + Math.Pow(p.Y - card.Y, 2)).Cast<Point?>().FirstOrDefault();
         return best is { } b ? new Point(b.X - 18, b.Y - 18) : new Point(dragged.Left, dragged.Top);
+    }
+
+    // Un seul widget montre ses coins à la fois.
+    private WidgetWindow? selected;
+    private bool wasDown;
+
+    internal void Select(WidgetWindow? window)
+    {
+        if (Board.Locked || DesktopPin.BehindIcons && !DesktopPin.Peeking) window = null;
+        if (selected is not null) selected.Selected = false;
+        selected = window;
+        if (selected is not null) selected.Selected = true;
+    }
+
+    internal bool Fits(WidgetWindow window, Rect card)
+    {
+        if (!Rect.Inflate(SystemParameters.WorkArea, 1, 1).Contains(card)) return false;
+        var busy = windows.Where(w => w != window && w.IsVisible).Select(w => CardOf(w, w.Left, w.Top));
+        if (!Board.BehindIcons) busy = busy.Concat(Icons().Values.Select(i => new Rect(i.X - 8, i.Y, i.Width + 16, i.Height + 30)));
+        var inside = card.Width > 4 && card.Height > 4 ? Rect.Inflate(card, -2, -2) : card;
+        return !busy.Any(b => b.IntersectsWith(inside));
+    }
+
+    internal void ShowGhost(Rect card)
+    {
+        grid ??= new GridOverlay();
+        if (!grid.IsVisible) grid.Show();
+        grid.ShowGhost(card);
     }
 
     internal void EndDrag()
@@ -506,6 +538,7 @@ public partial class App : Application
     {
         Board.Widgets.Remove(window.Config);
         window.Removing = true;
+        if (selected == window) selected = null;
         windows.Remove(window);
         window.Close();
         Save();

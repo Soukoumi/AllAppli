@@ -7,7 +7,6 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Vitrine.Models;
 using Vitrine.Services;
-using Forms = System.Windows.Forms;
 
 namespace Vitrine;
 
@@ -81,6 +80,7 @@ public sealed class WidgetWindow : Window
         // Le quadrillage n'apparaît qu'au premier vrai mouvement, pas à chaque clic.
         LocationChanged += (_, _) => { if (dragging) Host.DragUpdate(this); };
         Closed += (_, _) => StopTimers();
+        BuildFrame();
         Rebuild();
     }
 
@@ -89,7 +89,12 @@ public sealed class WidgetWindow : Window
     internal void Rebuild()
     {
         StopTimers();
-        Content = Widgets.Build(this);
+        body = Widgets.Build(this);
+        (frame.Parent as Panel)?.Children.Remove(frame);
+        var grid = new Grid();
+        grid.Children.Add(body);
+        grid.Children.Add(frame);
+        Content = grid;
     }
 
     internal void Every(TimeSpan interval, Action action)
@@ -120,12 +125,14 @@ public sealed class WidgetWindow : Window
             return;
         }
         var (x, y) = (Left, Top);
-        Drag();
+        var held = Drag();
         if (Math.Abs(Left - x) + Math.Abs(Top - y) < 4)
         {
             Left = x;
             Top = y;
-            Clicked?.Invoke();
+            // Un clic sort les coins. Si le clic sert déjà à ouvrir (appli, groupe…), c'est l'appui long, comme sur téléphone.
+            if (!held && Clicked is { } action) action();
+            else if (!held) Host.Select(this);
             return;
         }
         // Une appli lâchée sur une autre appli (ou sur un groupe) crée un groupe, comme sur téléphone.
@@ -135,9 +142,6 @@ public sealed class WidgetWindow : Window
 
     private void SetScale(double scale) => Config.Size = Math.Clamp(scale, Widgets.MinScale, Widgets.MaxScale).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
 
-    private void AskSize() => SliderDialog.Show("Taille du widget",
-        [("Taille", Widgets.MinScale * 100, Widgets.MaxScale * 100, Widgets.Scale(Config.Size) * 100, " %", v => SetScale(v / 100))], Rebuild, Changed);
-
     private void AskCrop() => SliderDialog.Show("Recadrer l’image",
     [
         ("Zoom", 100, 400, Config.Number("zoom", 100), " %", v => Config.Set("zoom", v)),
@@ -145,13 +149,28 @@ public sealed class WidgetWindow : Window
         ("Haut / bas", 0, 100, Config.Number("pany", 50), " %", v => Config.Set("pany", v))
     ], Rebuild, Changed);
 
-    private void AskColor(string option)
+    private void AskButtonColors()
     {
-        if (ChooseColor(Config.Get(option, "#FF7DA8")) is { } color) Option(option, color);
+        ColorPicker.Part Of(string name, string option) =>
+            new(name, Config.Get(option, "") is { Length: > 0 } color ? color : null, c => Config.Set(option, c));
+        new ColorPicker(Config.Type == "music" ? "Couleur des boutons" : "Couleur du jour",
+            Config.Type == "music" ? [Of("Lecture", "accent"), Of("Flèches", "arrows")] : [Of("Jour", "accent")], Rebuild, Changed).ShowNear(this);
     }
 
-    internal void Drag()
+    // Vrai si on a appuyé longtemps sans bouger.
+    internal bool Drag()
     {
+        var held = false;
+        var (x, y) = (Left, Top);
+        var press = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        press.Tick += (_, _) =>
+        {
+            press.Stop();
+            if (Math.Abs(Left - x) + Math.Abs(Top - y) >= 4) return;
+            held = true;
+            Host.Select(this);
+        };
+        press.Start();
         var handle = new WindowInteropHelper(this).Handle;
         GetWindowRect(handle, out var rect);
         GetCursorPos(out var cursor);
@@ -161,8 +180,111 @@ public sealed class WidgetWindow : Window
         dragging = true;
         try { DragMove(); } catch (InvalidOperationException) { }
         dragging = false;
+        press.Stop();
         source?.RemoveHook(OnMoving);
         Host.EndDrag();
+        return held;
+    }
+
+    // ---------- Agrandir par les coins ----------
+
+    private FrameworkElement body = null!;
+    private readonly Grid frame = new() { Margin = new Thickness(18), Visibility = Visibility.Collapsed };
+
+    internal bool Selected
+    {
+        get => frame.Visibility == Visibility.Visible;
+        set => frame.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BuildFrame()
+    {
+        frame.Children.Add(new System.Windows.Shapes.Rectangle
+        {
+            Stroke = Brushes.White, StrokeThickness = 2, RadiusX = 14, RadiusY = 14, IsHitTestVisible = false,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 6, ShadowDepth = 0, Opacity = 0.6 }
+        });
+        foreach (var (right, down) in new[] { (false, false), (true, false), (false, true), (true, true) })
+        {
+            // Zone à attraper plus large que le rond qu'on voit.
+            var corner = new Border
+            {
+                Width = 30, Height = 30, Margin = new Thickness(-15), Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), CornerRadius = new CornerRadius(15),
+                HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                VerticalAlignment = down ? VerticalAlignment.Bottom : VerticalAlignment.Top,
+                Cursor = right == down ? Cursors.SizeNWSE : Cursors.SizeNESW,
+                Child = new System.Windows.Shapes.Ellipse { Width = 16, Height = 16, Fill = Brushes.White, Stroke = new SolidColorBrush(Color.FromRgb(0xE8, 0x59, 0x8F)), StrokeThickness = 3 }
+            };
+            corner.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                StartResize(right, down);
+                corner.CaptureMouse();
+            };
+            corner.MouseMove += (_, _) =>
+            {
+                if (!corner.IsMouseCaptured) return;
+                GetCursorPos(out var cursor);
+                var dpi = VisualTreeHelper.GetDpi(this);
+                Resize(new Point(cursor.X / dpi.DpiScaleX, cursor.Y / dpi.DpiScaleY));
+            };
+            corner.MouseLeftButtonUp += (_, e) => { e.Handled = true; corner.ReleaseMouseCapture(); };
+            corner.LostMouseCapture += (_, _) => EndResize();
+            frame.Children.Add(corner);
+        }
+    }
+
+    // Le coin opposé ne bouge pas.
+    private (bool Right, bool Down, Point Anchor, Size Card, double Scale, double Ratio)? resize;
+
+    internal void StartResize(bool right, bool down)
+    {
+        var card = new Size(ActualWidth - 36, ActualHeight - 36);
+        resize = (right, down, new Point(right ? Left + 18 : Left + ActualWidth - 18, down ? Top + 18 : Top + ActualHeight - 18), card, Widgets.Scale(Config.Size), 1);
+    }
+
+    internal void Resize(Point cursor)
+    {
+        if (resize is not { } r) return;
+        // La distance le long de la diagonale : le widget garde ses proportions.
+        var dx = (cursor.X - r.Anchor.X) * (r.Right ? 1 : -1);
+        var dy = (cursor.Y - r.Anchor.Y) * (r.Down ? 1 : -1);
+        var ratio = (dx * r.Card.Width + dy * r.Card.Height) / (r.Card.Width * r.Card.Width + r.Card.Height * r.Card.Height);
+        ratio = Math.Clamp(ratio, Widgets.MinScale / r.Scale, Widgets.MaxScale / r.Scale);
+        Rect At(double k) => new(r.Right ? r.Anchor.X : r.Anchor.X - r.Card.Width * k, r.Down ? r.Anchor.Y : r.Anchor.Y - r.Card.Height * k, r.Card.Width * k, r.Card.Height * k);
+        // S'arrête contre les autres widgets, les icônes et le bord de l'écran.
+        while (ratio > 1 && !Host.Fits(this, At(ratio))) ratio = Math.Max(1, ratio - 0.01);
+        resize = r with { Ratio = ratio };
+        // Pendant le geste on étire l'image du widget ; il est redessiné net quand on lâche.
+        body.LayoutTransform = new ScaleTransform(ratio, ratio);
+        UpdateLayout();
+        Anchor(r.Right, r.Down, r.Anchor);
+        Host.ShowGhost(At(ratio));
+    }
+
+    private void Anchor(bool right, bool down, Point anchor)
+    {
+        Left = right ? anchor.X - 18 : anchor.X - ActualWidth + 18;
+        Top = down ? anchor.Y - 18 : anchor.Y - ActualHeight + 18;
+    }
+
+    internal void EndResize()
+    {
+        if (resize is not { } r) return;
+        resize = null;
+        Host.EndDrag();
+        if (Math.Abs(r.Ratio - 1) < 0.005)
+        {
+            body.LayoutTransform = Transform.Identity;
+            return;
+        }
+        SetScale(r.Scale * r.Ratio);
+        Rebuild();
+        UpdateLayout();
+        Anchor(r.Right, r.Down, r.Anchor);
+        (Config.X, Config.Y) = (Left, Top);
+        if (Host.Fits(this, new Rect(Left + 18, Top + 18, ActualWidth - 36, ActualHeight - 36))) Host.Save();
+        else Host.SnapToGrid(this);
     }
 
     // Windows annonce chaque déplacement avant de le faire : on le corrige pour buter contre les widgets.
@@ -273,12 +395,6 @@ public sealed class WidgetWindow : Window
         }
         menu.Items.Add(new Separator());
 
-        var size = new MenuItem { Header = "Taille" };
-        foreach (var (code, label) in Widgets.Sizes.Where(z => z.Key != "XS" || Config.Type is "group" or "shortcut"))
-            size.Items.Add(Item(label, () => { Config.Size = code; Changed(); }, Config.Size == code));
-        size.Items.Add(new Separator());
-        size.Items.Add(Item("Taille libre…    Ctrl + molette", AskSize, !Widgets.Sizes.Any(z => z.Key == Config.Size)));
-        menu.Items.Add(size);
 
         var look = new MenuItem { Header = "Apparence" };
         var colors = new MenuItem { Header = "Couleur" };
@@ -289,11 +405,7 @@ public sealed class WidgetWindow : Window
         look.Items.Add(colors);
         if (Config.Type is "music" or "calendar")
         {
-            var buttons = new MenuItem { Header = Config.Type == "music" ? "Couleur des boutons" : "Couleur du jour" };
-            buttons.Items.Add(Item(Config.Type == "music" ? "Bouton lecture…" : "Choisir…", () => AskColor("accent")));
-            if (Config.Type == "music") buttons.Items.Add(Item("Précédent et suivant…", () => AskColor("arrows")));
-            buttons.Items.Add(Item("Couleurs d’origine", () => { Config.Set("accent", (string?)null); Config.Set("arrows", (string?)null); Changed(); }));
-            look.Items.Add(buttons);
+            look.Items.Add(Item(Config.Type == "music" ? "Couleur des boutons…" : "Couleur du jour…", AskButtonColors));
         }
         var opacity = new MenuItem { Header = "Transparence" };
         foreach (var (value, label) in Widgets.Opacities)
@@ -352,22 +464,10 @@ public sealed class WidgetWindow : Window
 
     private void PickColor()
     {
-        if (ChooseColor(Config.CustomColor) is not { } color) return;
-        Config.CustomColor = color;
-        Config.Theme = "Perso";
-        Changed();
-    }
-
-    private static string? ChooseColor(string current)
-    {
-        using var dialog = new Forms.ColorDialog { FullOpen = true, AnyColor = true };
-        try
-        {
-            var color = (Color)ColorConverter.ConvertFromString(current);
-            dialog.Color = System.Drawing.Color.FromArgb(color.R, color.G, color.B);
-        }
-        catch { }
-        return dialog.ShowDialog() == Forms.DialogResult.OK ? $"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}" : null;
+        var before = (Config.Theme, Config.CustomColor);
+        new ColorPicker("Ma couleur", [new("Widget", before.Theme == "Perso" ? before.CustomColor : null, color =>
+            (Config.Theme, Config.CustomColor) = color is null ? (before.Theme == "Perso" ? "Nuit" : before.Theme, before.CustomColor) : ("Perso", color))],
+            Rebuild, Changed).ShowNear(this);
     }
 
     // Petite fenêtre pour taper un texte (nom, titre, légende).

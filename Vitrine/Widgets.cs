@@ -25,7 +25,6 @@ internal static class Widgets
     ];
 
     internal static readonly string[] Themes = ["Nuit", "Clair", "Rose", "Océan", "Forêt", "Lilas", "Soleil", "Verre", "Sans fond"];
-    internal static readonly (string Key, string Label)[] Sizes = [("XS", "Comme une icône"), ("S", "Petite"), ("M", "Moyenne"), ("L", "Grande"), ("XL", "Très grande")];
     internal static readonly (double Value, string Label)[] Opacities = [(1, "Opaque"), (0.85, "85 %"), (0.7, "70 %"), (0.5, "50 %"), (0.3, "30 %")];
     internal static readonly (string Key, string Label)[] Corners = [("Carré", "Carrés"), ("Rond", "Arrondis"), ("Bulle", "Très ronds")];
     internal static readonly (string Key, string Label)[] Fonts = [("Moderne", "Moderne"), ("Compacte", "Compacte"), ("Machine", "Machine à écrire"), ("Classique", "Classique"), ("Fun", "Fun")];
@@ -87,7 +86,7 @@ internal static class Widgets
     internal static double Scale(string size) => size switch
     {
         "XS" => 0.5, "S" => 0.8, "L" => 1.3, "XL" => 1.6, "M" => 1.0,
-        // Taille libre, choisie au curseur ou avec Ctrl + molette.
+        // Taille libre, choisie en tirant un coin ou avec Ctrl + molette.
         _ => double.TryParse(size, CultureInfo.InvariantCulture, out var free) ? Math.Clamp(free, MinScale, MaxScale) : 1.0
     };
     internal const double MinScale = 0.4, MaxScale = 3;

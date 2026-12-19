@@ -38,7 +38,16 @@ public partial class App : Application
             Board.Version = 2;
             Save();
         }
+        // Version 3 : Vitrine affiche les icônes du bureau, pour pouvoir les grouper en les glissant.
+        if (Board.Version < 3)
+        {
+            Board.DesktopIcons = !Board.BehindIcons;
+            Board.Version = 3;
+            Save();
+        }
         DesktopPin.BehindIcons = Board.BehindIcons;
+        // Quoi qu'il arrive, les icônes de Windows reviennent.
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => { if (Board.DesktopIcons) DesktopIcons.Show(true); };
         try { StartupService.MigrateOldEntry(); } catch { }
         if (!Board.FirstRunDone)
         {
@@ -52,8 +61,11 @@ public partial class App : Application
             _ = CaptureAsync();
             return;
         }
-        foreach (var config in Board.Widgets.ToList()) OpenSnapped(config);
+        foreach (var config in Board.Widgets.ToList())
+            if (Board.DesktopIcons || !config.IsDesktopIcon) OpenSnapped(config);
         CreateTray();
+        iconWatch.Tick += (_, _) => SyncIcons();
+        if (Board.DesktopIcons) StartIcons();
         hotkey = new HotkeyService(() => Peek(!DesktopPin.Peeking));
         if (!e.Args.Contains("--autostart") && !Board.Locked) Peek(true);
     }
@@ -68,6 +80,7 @@ public partial class App : Application
     {
         if (tray is not null) { tray.Visible = false; tray.Dispose(); }
         hotkey?.Dispose();
+        if (Board.DesktopIcons) DesktopIcons.Show(true);
         base.OnExit(e);
     }
 
@@ -90,7 +103,7 @@ public partial class App : Application
             Dispatcher.InvokeAsync(async () =>
             {
                 await Task.Delay(2500);
-                if (!quitting && Board.Widgets.Contains(config) && windows.All(w => w.Config != config)) Open(config);
+                if (!quitting && Board.Widgets.Contains(config) && (Board.DesktopIcons || !config.IsDesktopIcon) && windows.All(w => w.Config != config)) Open(config);
             });
         };
         window.Show();
@@ -118,15 +131,137 @@ public partial class App : Application
         OpenSnapped(copy);
     }
 
+    // ---------- Icônes du bureau ----------
+
+    private readonly System.Windows.Threading.DispatcherTimer iconWatch = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly Dictionary<string, DateTime> missing = new(StringComparer.OrdinalIgnoreCase);
+
+    internal void SetDesktopIcons(bool on)
+    {
+        Board.DesktopIcons = on;
+        Save();
+        if (on)
+        {
+            Board.BehindIcons = DesktopPin.BehindIcons = false;
+            foreach (var window in windows.ToList()) window.Place();
+            foreach (var config in Board.Widgets.Where(c => c.IsDesktopIcon).ToList()) OpenSnapped(config);
+            StartIcons();
+            return;
+        }
+        iconWatch.Stop();
+        // On ferme les icônes de Vitrine en gardant leur place, et celles de Windows reviennent.
+        foreach (var window in windows.Where(w => w.Config.IsDesktopIcon).ToList())
+        {
+            window.Removing = true;
+            window.Close();
+        }
+        DesktopIcons.Show(true);
+    }
+
+    private void StartIcons()
+    {
+        // Après la mise en place des autres widgets, pour que les icônes se rangent autour.
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!Board.DesktopIcons) return;
+            SyncIcons();
+            iconWatch.Start();
+        }, System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    // Suit le bureau : ajoute les nouvelles icônes, enlève celles dont le fichier a disparu.
+    private void SyncIcons()
+    {
+        if (DesktopIcons.List() is not { } items || windows.Any(w => w.IsDragging)) return;
+        var present = new HashSet<string>(items, StringComparer.OrdinalIgnoreCase);
+
+        // Une mise à jour remplace souvent un raccourci : on attend 30 s avant de croire qu'il est supprimé.
+        bool Gone(string target)
+        {
+            if (present.Contains(target) || !DesktopIcons.IsSpecial(target) && DesktopIcons.Exists(target) || !DesktopIcons.OnDesktop(target))
+            {
+                missing.Remove(target);
+                return false;
+            }
+            if (missing.TryAdd(target, DateTime.Now)) return false;
+            return DateTime.Now - missing[target] > TimeSpan.FromSeconds(30);
+        }
+        foreach (var window in windows.ToList())
+        {
+            if (window.Config.IsDesktopIcon && Gone(window.Config.Target!)) RemoveWidget(window);
+            else if (window.Config.Type == "group" && window.Config.Targets.RemoveAll(Gone) > 0)
+            {
+                window.Rebuild();
+                Save();
+            }
+        }
+
+        var shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var config in Board.Widgets)
+        {
+            if (config.IsDesktopIcon) shown.Add(config.Target!);
+            if (config.Type == "group") shown.UnionWith(config.Targets);
+        }
+        shown.UnionWith(Board.HiddenIcons);
+        var added = items.Where(i => !shown.Contains(i)).ToList();
+        if (added.Count > 0)
+        {
+            var positions = DesktopIcons.Positions();
+            foreach (var target in added.OrderBy(t => positions.ContainsKey(t) ? 0 : 1))
+            {
+                var config = NewShortcut(target);
+                var window = Open(config);
+                var spot = positions.TryGetValue(target, out var p) ? FreeSpot(window, p.X - 18, p.Y - 18) : FirstFreeSpot(window);
+                (config.X, config.Y) = (window.Left, window.Top) = (spot.X, spot.Y);
+                window.Place();
+                Board.Widgets.Add(config);
+            }
+            Save();
+        }
+        // À chaque passage, car l'explorateur remet ses icônes quand il redémarre.
+        DesktopIcons.Show(false);
+    }
+
+    private WidgetConfig NewShortcut(string target, double x = 0, double y = 0)
+    {
+        var config = new WidgetConfig { Type = "shortcut", Target = target, X = x, Y = y };
+        if (Board.DesktopIcons && DesktopIcons.OnDesktop(target)) config.Set("desktop", "oui");
+        return config;
+    }
+
+    // Comme Windows : de haut en bas, puis colonne suivante.
+    private Point FirstFreeSpot(WidgetWindow window)
+    {
+        var origin = GridOverlay.Origin;
+        var area = SystemParameters.WorkArea;
+        var others = windows.Where(w => w != window && w.IsVisible).Select(w => CardOf(w, w.Left, w.Top)).ToList();
+        for (var x = origin.X; x + 80 <= area.Right; x += GridOverlay.Cell * 2)
+            for (var y = origin.Y; y + 80 <= area.Bottom; y += GridOverlay.Cell * 2)
+            {
+                var card = new Rect(x + 2, y + 2, 76, 76);
+                if (!others.Any(o => o.IntersectsWith(card))) return new Point(x - 18, y - 18);
+            }
+        return new Point(origin.X - 18, origin.Y - 18);
+    }
+
+    internal void HideIcon(WidgetWindow window)
+    {
+        Board.HiddenIcons.Add(window.Config.Target!);
+        RemoveWidget(window);
+    }
+
     // ---------- Groupes d'applis ----------
+
+    private static bool Groupable(WidgetWindow w) => w.Config.Type == "shortcut" && w.Config.Target is not null && !DesktopIcons.IsSpecial(w.Config.Target);
 
     private WidgetWindow? hovered;
 
     private WidgetWindow? GroupTarget(WidgetWindow dragged)
     {
+        if (!Groupable(dragged)) return null;
         var center = new Point(dragged.Left + dragged.ActualWidth / 2, dragged.Top + dragged.ActualHeight / 2);
         return windows.FirstOrDefault(w => w != dragged
-            && (w.Config.Type == "group" || w.Config.Type == "shortcut" && w.Config.Target is not null)
+            && (w.Config.Type == "group" || Groupable(w))
             && new Rect(w.Left + 18, w.Top + 18, Math.Max(0, w.ActualWidth - 36), Math.Max(0, w.ActualHeight - 36)).Contains(center));
     }
 
@@ -136,29 +271,44 @@ public partial class App : Application
 
     private static Rect CardOf(WidgetWindow w, double left, double top) => new(left + 18, top + 18, Math.Max(1, w.ActualWidth - 36), Math.Max(1, w.ActualHeight - 36));
 
-    internal void BeginDrag(WidgetWindow dragged)
-    {
-        grid ??= new GridOverlay();
-        grid.Show();
-        DragUpdate(dragged);
-    }
-
     internal void DragUpdate(WidgetWindow dragged)
     {
-        var target = dragged.Config.Type == "shortcut" && dragged.Config.Target is not null ? GroupTarget(dragged) : null;
+        grid ??= new GridOverlay();
+        if (!grid.IsVisible) grid.Show();
+        var target = GroupTarget(dragged);
         if (target != hovered)
         {
             hovered?.Highlight(false);
             hovered = target;
             hovered?.Highlight(true);
         }
-        if (grid is null) return;
         if (target is not null) grid.ShowGhost(null);
         else
         {
             var spot = FreeSpot(dragged, dragged.Left, dragged.Top);
             grid.ShowGhost(CardOf(dragged, spot.X, spot.Y));
         }
+    }
+
+    // Ce qu'on déplace bute contre les widgets et glisse le long du bord le plus proche.
+    // Une appli passe sur les groupes, pour y entrer. Les applis ne bloquent jamais : sinon on ne
+    // pourrait plus les regrouper, et un widget resterait coincé au milieu des icônes.
+    internal Point Blocked(WidgetWindow dragged, Point wanted)
+    {
+        var isApp = dragged.Config.Type == "shortcut";
+        var walls = windows.Where(w => w != dragged && w.IsVisible && w.Config.Type != "shortcut" && !(isApp && w.Config.Type == "group"))
+            .Select(w => CardOf(w, w.Left, w.Top)).ToList();
+        var card = CardOf(dragged, wanted.X, wanted.Y);
+        bool Free(double x, double y) => !walls.Any(w => x < w.Right && x + card.Width > w.Left && y < w.Bottom && y + card.Height > w.Top);
+        if (Free(card.X, card.Y)) return wanted;
+        var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        var xs = walls.SelectMany(w => new[] { w.Left - card.Width, w.Right }).Append(card.X)
+            .Where(x => x == card.X || x >= screen.Left && x + card.Width <= screen.Right).ToList();
+        var ys = walls.SelectMany(w => new[] { w.Top - card.Height, w.Bottom }).Append(card.Y)
+            .Where(y => y == card.Y || y >= screen.Top && y + card.Height <= screen.Bottom).ToList();
+        var best = xs.SelectMany(x => ys.Select(y => new Point(x, y))).Where(p => Free(p.X, p.Y))
+            .OrderBy(p => Math.Pow(p.X - card.X, 2) + Math.Pow(p.Y - card.Y, 2)).Cast<Point?>().FirstOrDefault();
+        return best is { } b ? new Point(b.X - 18, b.Y - 18) : new Point(dragged.Left, dragged.Top);
     }
 
     internal void EndDrag()
@@ -236,6 +386,8 @@ public partial class App : Application
             case "shortcut" when config.Target is null && files.Length == 1:
                 config.Target = files[0];
                 break;
+            case "shortcut" when !Groupable(window):
+                return;
             case "shortcut":
                 var group = new WidgetConfig { Type = "group", X = config.X, Y = config.Y, Theme = "Verre" };
                 if (config.Target is not null) group.Targets.Add(config.Target);
@@ -279,11 +431,13 @@ public partial class App : Application
     internal void DragOutOfGroup(WidgetWindow group, string app, Point cursor)
     {
         group.Config.Targets.Remove(app);
-        var config = new WidgetConfig { Type = "shortcut", Target = app, X = cursor.X - 86, Y = cursor.Y - 86 };
+        var config = NewShortcut(app);
+        var half = config.IsDesktopIcon ? 58 : 86;
+        (config.X, config.Y) = (cursor.X - half, cursor.Y - half);
         Board.Widgets.Add(config);
         var window = Open(config);
         window.UpdateLayout();
-        try { window.DragMove(); } catch (InvalidOperationException) { }
+        window.Drag();
         config.X = Math.Round(window.Left / 8) * 8;
         config.Y = Math.Round(window.Top / 8) * 8;
         window.Left = config.X;
@@ -315,7 +469,7 @@ public partial class App : Application
 
     private void AddShortcut(string app, double x, double y)
     {
-        var config = new WidgetConfig { Type = "shortcut", Target = app, X = x, Y = y };
+        var config = NewShortcut(app, x, y);
         Board.Widgets.Add(config);
         Save();
         OpenSnapped(config);
@@ -410,18 +564,14 @@ public partial class App : Application
             add.DropDownItems.Add(name, null, (_, _) => AddWidget(type, null));
         menu.Items.Add(add);
         menu.Items.Add(new Forms.ToolStripMenuItem("Verrouiller les widgets", null, (_, _) => SetLocked(!Board.Locked)) { Checked = Board.Locked });
+        menu.Items.Add(new Forms.ToolStripMenuItem("Gérer les icônes du bureau", null, (_, _) => SetDesktopIcons(!Board.DesktopIcons)) { Checked = Board.DesktopIcons });
+        if (Board.DesktopIcons && Board.HiddenIcons.Count > 0)
+            menu.Items.Add("Réafficher les icônes masquées", null, (_, _) => { Board.HiddenIcons.Clear(); Save(); SyncIcons(); });
         menu.Items.Add(new Forms.ToolStripMenuItem("Derrière les icônes du bureau", null, (_, _) =>
         {
             Board.BehindIcons = !Board.BehindIcons;
-            // Version 2 : les widgets sont devant les icônes et toujours cliquables, sans raccourci clavier.
-        if (Board.Version < 2)
-        {
-            Board.BehindIcons = false;
-            Board.Version = 2;
-            Save();
-        }
-        DesktopPin.BehindIcons = Board.BehindIcons;
-        try { StartupService.MigrateOldEntry(); } catch { }
+            if (Board.BehindIcons && Board.DesktopIcons) SetDesktopIcons(false);
+            DesktopPin.BehindIcons = Board.BehindIcons;
             Save();
             foreach (var window in windows.ToList()) window.Place();
         }) { Checked = Board.BehindIcons });

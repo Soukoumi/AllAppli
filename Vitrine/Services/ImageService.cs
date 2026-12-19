@@ -25,8 +25,9 @@ internal static class ImageService
     }
 
     // Grande icône nette d'un programme, raccourci ou fichier, comme dans l'explorateur.
-    internal static BitmapSource? ShellIcon(string path, int size)
+    internal static BitmapSource? ShellIcon(string path)
     {
+        const int size = 256;
         IntPtr bitmap = IntPtr.Zero;
         try
         {
@@ -45,12 +46,46 @@ internal static class ImageService
                     Buffer.BlockCopy(pixels, row * stride, flipped, (height - 1 - row) * stride, stride);
                 pixels = flipped;
             }
+            Clean(pixels);
             var source = BitmapSource.Create(dib.Bitmap.Width, height, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
             source.Freeze();
-            return source;
+            return Unframe(source, pixels, stride);
         }
         catch { return null; }
         finally { if (bitmap != IntPtr.Zero) DeleteObject(bitmap); }
+    }
+
+    // Certaines icônes gardent de la couleur dans leurs pixels transparents, ce qui dessine des traits parasites.
+    private static void Clean(byte[] pixels)
+    {
+        var hasAlpha = false;
+        for (var i = 3; i < pixels.Length && !hasAlpha; i += 4) hasAlpha = pixels[i] != 0;
+        if (!hasAlpha) return;
+        for (var i = 0; i + 3 < pixels.Length; i += 4)
+            for (var c = 0; c < 3; c++)
+                if (pixels[i + c] > pixels[i + 3]) pixels[i + c] = pixels[i + 3];
+    }
+
+    // Quand un jeu n'a qu'une petite icône, Windows la colle au milieu d'un grand cadre vide : on garde juste le logo.
+    private static BitmapSource Unframe(BitmapSource source, byte[] pixels, int stride)
+    {
+        var (width, height) = (source.PixelWidth, source.PixelHeight);
+        var margin = width / 12;
+        var (left, top, right, bottom) = (width, height, -1, -1);
+        for (var y = margin; y < height - margin; y++)
+            for (var x = margin; x < width - margin; x++)
+            {
+                if (pixels[y * stride + x * 4 + 3] <= 20) continue;
+                (left, right) = (Math.Min(left, x), Math.Max(right, x));
+                (top, bottom) = (Math.Min(top, y), Math.Max(bottom, y));
+            }
+        var side = Math.Max(right - left, bottom - top) + 1;
+        if (right < 0 || side > width * 0.3) return source;
+        var area = new System.Windows.Int32Rect(
+            Math.Clamp((left + right + 1 - side) / 2, 0, width - side), Math.Clamp((top + bottom + 1 - side) / 2, 0, height - side), side, side);
+        var logo = new CroppedBitmap(source, area);
+        logo.Freeze();
+        return logo;
     }
 
     [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

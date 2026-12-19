@@ -19,7 +19,7 @@ internal static class Widgets
     internal static readonly (string Type, string Name)[] Catalog =
     [
         ("photo", "Image"), ("clock", "Horloge"), ("music", "Musique"),
-        ("calendar", "Calendrier"), ("notes", "Notes"), ("shortcut", "Raccourci")
+        ("calendar", "Calendrier"), ("notes", "Notes"), ("shortcut", "Raccourci"), ("group", "Groupe d’applis")
     ];
 
     internal static readonly string[] Themes = ["Nuit", "Clair", "Rose", "Océan", "Forêt", "Lilas", "Soleil", "Verre", "Sans fond"];
@@ -374,15 +374,16 @@ internal static class Widgets
         var size = 136 * k;
         var target = config.Target;
         var logoOnly = config.Get("style", "Logo") == "Logo";
-        if (string.IsNullOrWhiteSpace(target) || !(File.Exists(target) || Directory.Exists(target)))
+        if (config.IsDesktopIcon && target is not null) return DesktopIcon(window, target);
+        if (!DesktopIcons.Exists(target))
         {
             window.Clicked = () => ChooseTarget(window);
             return Card(size, size, Dashed(k * 0.7, Plus(k * 0.8, "Ajouter une appli")), 10 * k);
         }
-        window.Clicked = () => Open(target);
+        window.Clicked = () => Open(target!);
         var name = config.Get("name", "");
-        if (name.Length == 0) name = Path.GetFileNameWithoutExtension(target);
-        var icon = ImageService.ShellIcon(target, 256);
+        if (name.Length == 0) name = NameOf(target!);
+        var icon = ImageService.ShellIcon(target!);
         FrameworkElement logo = icon is not null
             ? new Image { Source = icon, Width = (logoOnly ? 96 : 60) * k, Height = (logoOnly ? 96 : 60) * k }
             : Icon("", (logoOnly ? 70 : 44) * k, theme.Foreground);
@@ -411,6 +412,50 @@ internal static class Widgets
         return card;
     }
 
+    // Une icône du bureau : petite, avec son nom dessous, et double-clic pour ouvrir, comme sous Windows.
+    private static FrameworkElement DesktopIcon(WidgetWindow window, string target)
+    {
+        var config = window.Config;
+        var k = look.K;
+        var last = DateTime.MinValue;
+        window.Clicked = () =>
+        {
+            var now = DateTime.Now;
+            var isDouble = (now - last).TotalMilliseconds <= System.Windows.Forms.SystemInformation.DoubleClickTime;
+            last = isDouble ? DateTime.MinValue : now;
+            if (isDouble) Open(target);
+        };
+        var name = config.Get("name", "");
+        if (name.Length == 0) name = NameOf(target);
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Opacity = look.Opacity };
+        var logo = Logo(target, 40 * k);
+        logo.HorizontalAlignment = HorizontalAlignment.Center;
+        stack.Children.Add(logo);
+        if (config.Get("showname", "oui") == "oui")
+        {
+            var label = Text(name, 11.5 * k, Brushes.White, FontWeights.Normal);
+            label.TextAlignment = TextAlignment.Center;
+            label.TextWrapping = TextWrapping.Wrap;
+            label.TextTrimming = TextTrimming.CharacterEllipsis;
+            label.LineHeight = 14 * k;
+            label.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            label.MaxHeight = 28 * k;
+            label.Margin = new Thickness(0, 4 * k, 0, 0);
+            label.Effect = new DropShadowEffect { BlurRadius = 5, ShadowDepth = 1, Direction = 270, Opacity = 1 };
+            stack.Children.Add(label);
+        }
+        // Presque transparent, pour que toute la case réagisse à la souris et pas seulement le dessin.
+        var idle = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+        var tile = new Border
+        {
+            Width = 80 * k, Height = 80 * k, Margin = new Thickness(18), CornerRadius = new CornerRadius(8),
+            Background = idle, Child = stack, ToolTip = name
+        };
+        tile.MouseEnter += (_, _) => tile.Background = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
+        tile.MouseLeave += (_, _) => tile.Background = idle;
+        return tile;
+    }
+
     internal static void ChooseTarget(WidgetWindow window)
     {
         var dialog = new OpenFileDialog
@@ -428,11 +473,11 @@ internal static class Widgets
 
     // ---------- Groupe d'applis (comme un dossier sur téléphone) ----------
 
-    internal static string NameOf(string target) => Path.GetFileNameWithoutExtension(target);
+    internal static string NameOf(string target) => DesktopIcons.NameOf(target);
 
     private static FrameworkElement Logo(string target, double size)
     {
-        var icon = File.Exists(target) || Directory.Exists(target) ? ImageService.ShellIcon(target, size > 48 ? 256 : 96) : null;
+        var icon = DesktopIcons.Exists(target) ? ImageService.ShellIcon(target) : null;
         FrameworkElement logo = icon is not null
             ? new Image { Source = icon, Width = size, Height = size }
             : Icon("\uE8A5", size * 0.75, look.Theme.Foreground);
@@ -481,7 +526,12 @@ internal static class Widgets
         Build(window);
         var theme = look.Theme;
         var k = Math.Max(1, look.K);
-        var panel = new WrapPanel { MaxWidth = 4 * 104 * k };
+        // Les thèmes transparents seraient illisibles en grand : on prend un fond sombre presque plein.
+        var solid = look.Image is null && (theme.Bare || config.Theme == "Verre");
+        var ink = solid ? Brushes.White : theme.Foreground;
+        var hover = look.Image is not null || solid || theme.LightText ? B("#2EFFFFFF") : B("#1A000000");
+        var count = config.Targets.Count;
+        var panel = new UniformGrid { Columns = count <= 4 ? Math.Max(1, Math.Min(count, 2)) : count <= 9 ? 3 : 4, HorizontalAlignment = HorizontalAlignment.Center };
         var popup = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ShowInTaskbar = false,
@@ -489,15 +539,21 @@ internal static class Widgets
         };
         foreach (var target in config.Targets)
         {
-            var item = new StackPanel { Width = 96 * k, Margin = new Thickness(4 * k, 6 * k, 4 * k, 6 * k), Background = Brushes.Transparent, Cursor = Cursors.Hand };
-            item.Children.Add(Logo(target, 56 * k));
-            var label = Text(NameOf(target), 12.5 * k, theme.Foreground, FontWeights.SemiBold);
+            var content = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var logo = Logo(target, 72 * k);
+            logo.HorizontalAlignment = HorizontalAlignment.Center;
+            content.Children.Add(logo);
+            var label = Text(NameOf(target), 13 * k, ink, FontWeights.SemiBold);
             label.HorizontalAlignment = HorizontalAlignment.Center;
-            label.Margin = new Thickness(0, 6 * k, 0, 0);
-            item.Children.Add(label);
-            item.ToolTip = target;
-            item.MouseEnter += (_, _) => item.Opacity = 0.75;
-            item.MouseLeave += (_, _) => item.Opacity = 1;
+            label.Margin = new Thickness(6 * k, 10 * k, 6 * k, 0);
+            content.Children.Add(label);
+            var item = new Border
+            {
+                Width = 124 * k, Height = 128 * k, Margin = new Thickness(4 * k), CornerRadius = new CornerRadius(18 * k),
+                Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = NameOf(target), Child = content
+            };
+            item.MouseEnter += (_, _) => item.Background = hover;
+            item.MouseLeave += (_, _) => item.Background = Brushes.Transparent;
             var app = target;
             // Clic : ouvre l'appli. Maintenir et glisser : sort l'appli du groupe, comme sur téléphone.
             Point? start = null;
@@ -526,24 +582,46 @@ internal static class Widgets
             panel.Children.Add(item);
         }
         var root = new StackPanel();
-        var title = Text(config.Get("name", "Groupe"), 22 * k, theme.Foreground, FontWeights.Bold);
-        title.Margin = new Thickness(6 * k, 0, 0, 12 * k);
+        var title = Text(config.Get("name", "Groupe"), 26 * k, ink, FontWeights.Bold);
+        title.HorizontalAlignment = HorizontalAlignment.Center;
+        title.MaxWidth = 380 * k;
+        title.Margin = new Thickness(0, 0, 0, 16 * k);
         root.Children.Add(title);
-        root.Children.Add(panel);
-        var card = Card(0, 0, root, 22 * k);
+        root.Children.Add(new ScrollViewer
+        {
+            Content = panel, MaxHeight = SystemParameters.WorkArea.Height * 0.65, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false
+        });
+        var card = Card(0, 0, root, 26 * k);
         card.Width = double.NaN;
         card.Height = double.NaN;
         card.CornerRadius = new CornerRadius(Math.Min(look.Radius, 30));
-        card.Background = theme.Bare ? B("#E61C1A2B") : card.Background;
+        if (solid)
+        {
+            card.Background = B("#F01E1C2C");
+            card.BorderBrush = B("#33FFFFFF");
+            card.BorderThickness = new Thickness(1);
+        }
         if (card.Background is { IsFrozen: false } background) background.Opacity = 1;
-        card.MinWidth = 260 * k;
+        card.MinWidth = 300 * k;
+        // Le panneau grandit depuis le petit groupe, qui reste caché tant qu'il est ouvert.
+        var zoom = new ScaleTransform(0.6, 0.6);
+        card.RenderTransformOrigin = new Point(0.5, 0.5);
+        card.RenderTransform = zoom;
+        card.Opacity = 0;
         popup.Content = card;
+        popup.Closed += (_, _) => window.Opacity = 1;
         popup.Loaded += (_, _) =>
         {
             var area = SystemParameters.WorkArea;
             popup.Left = Math.Clamp(window.Left + window.ActualWidth / 2 - popup.ActualWidth / 2, area.Left, area.Right - popup.ActualWidth);
             popup.Top = Math.Clamp(window.Top + window.ActualHeight / 2 - popup.ActualHeight / 2, area.Top, area.Bottom - popup.ActualHeight);
             popup.Activate();
+            window.Opacity = 0;
+            var duration = TimeSpan.FromMilliseconds(180);
+            var grow = new System.Windows.Media.Animation.DoubleAnimation(1, duration) { EasingFunction = new System.Windows.Media.Animation.CubicEase() };
+            zoom.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+            zoom.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+            card.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, duration));
         };
         popup.Deactivated += (_, _) => { if (popup.IsVisible && Mouse.Captured is null) popup.Close(); };
         popup.KeyDown += (_, e) => { if (e.Key == Key.Escape) popup.Close(); };
@@ -563,10 +641,15 @@ internal static class Widgets
         window.Rebuild();
     }
 
-    private static void Open(string target)
+    internal static void Reveal(string target)
+    {
+        try { Process.Start("explorer.exe", "/select,\"" + target + "\""); } catch { }
+    }
+
+    internal static void Open(string target)
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
-        catch (Exception ex) { MessageBox.Show("Impossible d’ouvrir " + Path.GetFileName(target) + ".\n\n" + ex.Message, "Vitrine"); }
+        catch (Exception ex) { MessageBox.Show("Impossible d’ouvrir " + NameOf(target) + ".\n\n" + ex.Message, "Vitrine"); }
     }
 
     // ---------- Notes ----------

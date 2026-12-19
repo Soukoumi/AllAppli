@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
+using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Vitrine.Models;
@@ -19,6 +21,7 @@ public sealed class WidgetWindow : Window
     internal Action? Clicked { get; set; }
     internal bool Removing { get; set; }
     private bool dragging;
+    internal bool IsDragging => dragging;
 
     internal void Highlight(bool on)
     {
@@ -67,6 +70,7 @@ public sealed class WidgetWindow : Window
             e.Handled = true;
         };
         // Pendant qu'on traîne une appli, celle qu'on survole grossit : c'est là que le groupe se créera.
+        // Le quadrillage n'apparaît qu'au premier vrai mouvement, pas à chaque clic.
         LocationChanged += (_, _) => { if (dragging) Host.DragUpdate(this); };
         Closed += (_, _) => StopTimers();
         Rebuild();
@@ -108,11 +112,7 @@ public sealed class WidgetWindow : Window
             return;
         }
         var (x, y) = (Left, Top);
-        dragging = true;
-        Host.BeginDrag(this);
-        try { DragMove(); } catch (InvalidOperationException) { }
-        dragging = false;
-        Host.EndDrag();
+        Drag();
         if (Math.Abs(Left - x) + Math.Abs(Top - y) < 4)
         {
             Left = x;
@@ -124,6 +124,46 @@ public sealed class WidgetWindow : Window
         if (Config.Type == "shortcut" && Config.Target is not null && Host.TryGroup(this)) return;
         Host.SnapToGrid(this);
     }
+
+    internal void Drag()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        GetWindowRect(handle, out var rect);
+        GetCursorPos(out var cursor);
+        grab = (cursor.X - rect.Left, cursor.Y - rect.Top);
+        var source = HwndSource.FromHwnd(handle);
+        source?.AddHook(OnMoving);
+        dragging = true;
+        try { DragMove(); } catch (InvalidOperationException) { }
+        dragging = false;
+        source?.RemoveHook(OnMoving);
+        Host.EndDrag();
+    }
+
+    // Windows annonce chaque déplacement avant de le faire : on le corrige pour buter contre les widgets.
+    // On repart toujours de la souris, sinon les corrections s'additionnent et l'appli se décale.
+    private IntPtr OnMoving(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message != 0x0216) return IntPtr.Zero;
+        GetCursorPos(out var cursor);
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var rect = Marshal.PtrToStructure<NativeRect>(lParam);
+        var (width, height) = (rect.Right - rect.Left, rect.Bottom - rect.Top);
+        var spot = Host.Blocked(this, new Point((cursor.X - grab.X) / dpi.DpiScaleX, (cursor.Y - grab.Y) / dpi.DpiScaleY));
+        rect.Left = (int)Math.Round(spot.X * dpi.DpiScaleX);
+        rect.Top = (int)Math.Round(spot.Y * dpi.DpiScaleY);
+        rect.Right = rect.Left + width;
+        rect.Bottom = rect.Top + height;
+        Marshal.StructureToPtr(rect, lParam, false);
+        handled = true;
+        return new IntPtr(1);
+    }
+
+    private (int X, int Y) grab;
+    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
 
     private void Changed()
     {
@@ -162,6 +202,13 @@ public sealed class WidgetWindow : Window
                     menu.Items.Add(Choices("Inclinaison", [("-6", "Penchée à gauche"), ("0", "Droite"), ("6", "Penchée à droite")], "tilt", "0"));
                 }
                 menu.Items.Add(Choices("Ajustement", [("Remplir", "Remplir le cadre"), ("Entière", "Image entière")], "fit", "Remplir"));
+                break;
+            case "shortcut" when Config.IsDesktopIcon:
+                menu.Items.Add(Item("Ouvrir", () => Widgets.Open(Config.Target!)));
+                if (!DesktopIcons.IsSpecial(Config.Target!))
+                    menu.Items.Add(Item("Voir dans le dossier du bureau", () => Widgets.Reveal(Config.Target!)));
+                menu.Items.Add(Item("Renommer (dans Vitrine)…", () => Ask("Nom de l’icône", "name", "")));
+                menu.Items.Add(Toggle("Afficher le nom", "showname", "oui"));
                 break;
             case "shortcut":
                 menu.Items.Add(Item("Choisir une appli ou un fichier…", () => Widgets.ChooseTarget(this)));
@@ -229,23 +276,24 @@ public sealed class WidgetWindow : Window
             fonts.Items.Add(Item(label, () => { Config.Font = key; Changed(); }, Config.Font == key));
         look.Items.Add(fonts);
         look.Items.Add(Item("Ombre", () => { Config.Shadow = !Config.Shadow; Changed(); }, Config.Shadow));
-        if (Config.Type != "photo")
+        if (Config.Type != "photo" && !Config.IsDesktopIcon)
         {
             look.Items.Add(new Separator());
             look.Items.Add(Item("Image ou GIF de fond…", () => Widgets.ChooseBackground(this)));
             if (Config.Background is not null) look.Items.Add(Item("Enlever l’image de fond", () => { Config.Background = null; Changed(); }));
         }
-        menu.Items.Add(look);
+        if (!Config.IsDesktopIcon) menu.Items.Add(look);
         menu.Items.Add(new Separator());
 
         var add = new MenuItem { Header = "Ajouter un widget" };
         foreach (var (type, name) in Widgets.Catalog)
             add.Items.Add(Item(name, () => Host.AddWidget(type, new Point(Left + 40, Top + 40))));
         menu.Items.Add(add);
-        menu.Items.Add(Item("Dupliquer ce widget", () => Host.Duplicate(Config)));
+        if (!Config.IsDesktopIcon) menu.Items.Add(Item("Dupliquer ce widget", () => Host.Duplicate(Config)));
         menu.Items.Add(Item("Verrouiller les widgets", () => Host.SetLocked(!Host.Board.Locked), Host.Board.Locked));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Item("Retirer ce widget", () => Host.RemoveWidget(this)));
+        if (Config.IsDesktopIcon) menu.Items.Add(Item("Masquer cette icône", () => Host.HideIcon(this)));
+        else menu.Items.Add(Item("Retirer ce widget", () => Host.RemoveWidget(this)));
     }
 
     private MenuItem Choices(string header, (string Key, string Label)[] options, string option, string fallback)

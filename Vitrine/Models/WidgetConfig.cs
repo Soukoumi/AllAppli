@@ -20,6 +20,9 @@ public sealed class WidgetConfig
     public List<string> Targets { get; set; } = [];
     public Dictionary<string, string> Options { get; set; } = [];
 
+    // Une icône du bureau reprise par Vitrine.
+    internal bool IsDesktopIcon => Type == "shortcut" && Get("desktop", "non") == "oui";
+
     public string Get(string key, string fallback) => Options.TryGetValue(key, out var value) ? value : fallback;
     public void Set(string key, string? value)
     {
@@ -35,4 +38,7 @@ public sealed class WidgetBoard
     public bool FirstRunDone { get; set; }
     public bool BehindIcons { get; set; }
     public int Version { get; set; }
+    // Vitrine affiche lui-même les icônes du bureau, à la place de Windows.
+    public bool DesktopIcons { get; set; }
+    public List<string> HiddenIcons { get; set; } = [];
 }

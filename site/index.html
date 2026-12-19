@@ -48,6 +48,30 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
 .barre.tenue{cursor:grabbing}.barre canvas{position:absolute;inset:0;width:100%;height:100%}
 .barre:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .barre i{position:absolute;left:0;bottom:10px;width:42px;height:42px;border-radius:12px;color:#fff;font:700 20px/42px "Segoe UI",system-ui,sans-serif;text-align:center;transform-origin:50% 100%}
+.scene{position:relative;height:380px;border-radius:18px;overflow:hidden;user-select:none;color:#f2f2f2;font-size:15px}
+.scene button{font:inherit;color:inherit;border:0;cursor:pointer}
+.scene button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#poche-essai{background:#54735f}
+#poche-essai .page2{position:absolute;left:24px;top:24px;width:min(330px,calc(100% - 60px));display:grid;gap:8px}
+#poche-essai .page2 div{display:flex;align-items:center;gap:8px;background:#f6f4ee;color:#26302a;border-radius:8px;padding:6px 6px 6px 14px}
+#poche-essai .page2 span{flex:1}#poche-essai .page2 button{background:#2f4538;color:#fff;border-radius:6px;padding:7px 12px}
+#poche-essai .page2 p{margin:6px 0 0;min-height:64px;background:#f6f4ee;color:#26302a;border-radius:8px;padding:10px 14px;overflow-wrap:anywhere}
+#forme{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#bosse{position:absolute;right:0;top:140px;width:22px;height:100px;background:none}
+#dedans{position:absolute;right:0;top:40px;width:270px;height:300px;padding:12px 10px 10px 16px;display:flex;flex-direction:column;gap:2px;visibility:hidden}
+#dedans.la{visibility:visible}
+#dedans .haut{display:flex;justify-content:space-between;padding:4px 6px 6px 8px}
+#dedans .haut button{background:none;color:#a6a6ab}
+#dedans .ligne{display:flex;border-radius:6px}#dedans .ligne:hover{background:#333337}
+#dedans .ligne button{background:none;padding:8px;text-align:left}#dedans .ligne button:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#dedans .ligne button:last-child{color:#a6a6ab}
+#barillet-essai{background:#7a5048;height:440px}
+#devant{position:absolute;inset:28px 34px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:26px}
+#rouleau{position:absolute;left:50%;top:50%;width:290px;height:400px;margin:-200px 0 0 -145px;background:#141415;border-radius:10px;overflow:hidden;perspective:1100px;visibility:hidden}
+#rouleau.la{visibility:visible}
+#rouleau button{position:absolute;left:15px;top:114px;width:260px;height:172px;padding:0;background:#2a2a2d;backface-visibility:hidden;text-align:left;display:flex;flex-direction:column}
+#rouleau b{font-weight:400;font-size:14px;padding:5px 10px}#rouleau span{flex:1;width:100%}
+#ouvre{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#141415;border-radius:8px;padding:12px 20px}
 .appli+.appli{margin-top:64px}
 .suite{margin-top:56px;border-top:1px solid var(--trait);padding-top:24px;color:var(--doux)}
 @media(max-width:640px){.page{padding-top:24px}.bureau{height:480px}.tete .bouton{display:block;text-align:center}.tete>div:last-child{width:100%}}
@@ -130,6 +154,73 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
         </div>
       </div>
     </article>
+    <article class="appli" id="poche">
+      <div class="tete">
+        <div class="nom">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#54735f"/><path d="M32 4Q32 8 28 8H17Q13 8 13 12V20Q13 24 17 24H28Q32 24 32 28z" fill="#1c1c1e"/><path d="M17.500 13h10M17.500 16h10M17.500 19h6" stroke="#f2f2f2" stroke-width="1.600" stroke-linecap="round"/></svg>
+          <div><h2>Poche</h2><p>Tout ce que tu copies, gardé au bord de l’écran</p></div>
+        </div>
+        <div><a class="bouton" data-appli="Poche" href="https://github.com/Soukoumi/AllAppli/releases/download/Poche-v1.0.0/Poche.exe">Télécharger Poche</a><span class="taille">Windows 10 et 11, environ 160 Mo</span></div>
+      </div>
+      <div class="scene" id="poche-essai">
+        <div class="page2"><div><span>On se voit à 18 h ?</span><button>Copier</button></div><div><span>Pain, lait, œufs</span><button>Copier</button></div><div><span>#3FE0C5</span><button>Copier</button></div><p id="colle">Ce que tu reprends se colle ici.</p></div>
+        <svg id="forme" aria-hidden="true"><path fill="#1c1c1e" stroke="#555559"/></svg>
+        <button id="bosse" aria-label="Ouvrir Poche"></button>
+        <div id="dedans"><div class="haut"><span>Poche</span><button>Tout vider</button></div><div id="lignes"></div></div>
+      </div>
+      <p class="aide">Essaie : copie quelque chose, puis passe la souris sur la bosse à droite.</p>
+      <div class="infos">
+        <div>
+          <h3>Ce que ça fait</h3>
+          <ul>
+            <li>Textes, liens, couleurs, images et fichiers arrivent tout seuls dans la bosse</li>
+            <li>Un clic colle là où tu écris, ou tu tires la copie où tu veux</li>
+            <li>Tu supprimes ce que tu ne veux pas, et tu épingles ce qui doit rester</li>
+            <li>La bosse disparaît dans les jeux en plein écran</li>
+            <li>Tout reste sur ton PC, chiffré avec ton compte Windows. Les mots de passe signalés par leur gestionnaire ne sont pas gardés</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Pour l’installer</h3>
+          <ol>
+            <li>Mets <b>Poche.exe</b> dans un dossier où il restera, puis ouvre-le.</li>
+            <li>Pour la mettre plus haut ou plus bas, attrape le mot « Poche » en haut. Les réglages sont dans le clic droit.</li>
+            <li>Elle se met à jour toute seule au démarrage, et Windows peut afficher le même écran bleu que pour Vitrine.</li>
+          </ol>
+        </div>
+      </div>
+    </article>
+    <article class="appli" id="barillet">
+      <div class="tete">
+        <div class="nom">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#7a5048"/><rect x="7" y="4" width="18" height="24" rx="3" fill="#141415"/><rect x="10" y="6" width="12" height="4" fill="#8a8a8e"/><rect x="9" y="12" width="14" height="8" fill="#f2f2f2"/><rect x="10" y="22" width="12" height="4" fill="#8a8a8e"/></svg>
+          <div><h2>Barillet</h2><p>Tes fenêtres sur un rouleau, avec la molette</p></div>
+        </div>
+        <div><a class="bouton" data-appli="Barillet" href="https://github.com/Soukoumi/AllAppli/releases/download/Barillet-v1.0.0/Barillet.exe">Télécharger Barillet</a><span class="taille">Windows 10 et 11, environ 160 Mo</span></div>
+      </div>
+      <div class="scene" id="barillet-essai"><div id="devant"></div><div id="rouleau"></div><button id="ouvre">Ouvrir le rouleau</button></div>
+      <p class="aide">Essaie : ouvre le rouleau, fais-le tourner avec la molette ou les flèches du clavier, puis clique au milieu.</p>
+      <div class="infos">
+        <div>
+          <h3>Ce que ça fait</h3>
+          <ul>
+            <li>Garde la molette appuyée : tes fenêtres ouvertes arrivent sur un rouleau, en direct</li>
+            <li>Tourne, lâche : celle du milieu passe devant</li>
+            <li>Pousse la souris à gauche pour retrouver les copies de Poche, et colle-en une</li>
+            <li>Une petite croix ferme la fenêtre choisie</li>
+            <li>Le clic court de la molette marche comme avant, et rien ne s’ouvre dans les jeux en plein écran</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Pour l’installer</h3>
+          <ol>
+            <li>Mets <b>Barillet.exe</b> dans un dossier où il restera, puis ouvre-le.</li>
+            <li>Les réglages sont dans le clic droit sur le rouleau.</li>
+            <li>Il se met à jour tout seul au démarrage, et Windows peut afficher le même écran bleu que pour Vitrine.</li>
+          </ol>
+        </div>
+      </div>
+    </article>
   </main>
   <p class="suite">Les prochaines applis arriveront sur cette page.</p>
 </div>
@@ -182,6 +273,36 @@ function image(){
   x.globalAlpha=.3;onde(f,true);x.globalAlpha=.6;onde(h,true);x.globalAlpha=1;x.lineWidth=1.6*r;onde(h,false);
   requestAnimationFrame(image)}
 image()})();
+// La bosse de Poche, en petit.
+(()=>{
+const e=document.getElementById('poche-essai'),q=i=>document.getElementById(i),f=e.querySelector('#forme path'),d=q('dedans'),b=q('bosse'),l=q('lignes');
+let copies=['soukoumi.github.io/AllAppli'],t=0,v=0,but=0,saut=0,im=0,att,neuf=true;
+function trace(){const W=e.clientWidth,p=Math.max(1,9+261*Math.max(0,t)+12*saut),h=34+116*Math.min(1.02,Math.max(0,t)),c=190,r=Math.min(14,p/2),a=c-h,z=c+h,x=W-p;f.setAttribute('d',`M${W+2} ${a-16}H${W}Q${W} ${a} ${W-r} ${a}H${x+r}Q${x} ${a} ${x} ${a+16}V${z-16}Q${x} ${z} ${x+r} ${z}H${W-r}Q${W} ${z} ${W} ${z+16}H${W+2}Z`)}
+function va(){cancelAnimationFrame(im);(function pas(){v=(v+(but-t)*.1)*.66;t+=v;saut*=.86;if(Math.abs(but-t)<.002&&Math.abs(v)<.002){t=but;v=0}if(saut<.02)saut=0;trace();d.classList.toggle('la',but===1&&t>.82);if(t!==but||saut)im=requestAnimationFrame(pas)})()}
+const ouvre=o=>{clearTimeout(att);but=o?1:0;va()};
+function liste(){l.replaceChildren(...copies.slice(0,6).map((c,i)=>{const r=document.createElement('div'),x=document.createElement('button'),y=document.createElement('button');r.className='ligne';x.textContent=c;y.textContent='Supprimer';y.onclick=()=>{copies.splice(i,1);liste()};x.onclick=()=>{const p=q('colle');p.textContent=(neuf?'':p.textContent+' ')+c;neuf=false;ouvre(false)};r.append(x,y);return r}));if(!copies.length)l.textContent='Copie quelque chose, ça arrive ici.'}
+b.addEventListener('mouseenter',()=>{att=setTimeout(()=>ouvre(true),110)});b.addEventListener('mouseleave',()=>{if(!but)clearTimeout(att)});b.addEventListener('click',()=>ouvre(true));
+d.addEventListener('mouseenter',()=>clearTimeout(att));d.addEventListener('mouseleave',()=>{att=setTimeout(()=>ouvre(false),280)});e.querySelector('.page2').addEventListener('pointerdown',()=>{if(but)ouvre(false)});
+d.querySelector('.haut button').onclick=()=>{copies=[];liste()};
+e.querySelectorAll('.page2 button').forEach(k=>k.onclick=()=>{const c=k.previousElementSibling.textContent;copies=[c,...copies.filter(o=>o!==c)];liste();saut=1;va()});
+addEventListener('resize',trace);liste();trace()})();
+// Le rouleau de Barillet, en petit.
+(()=>{
+const e=document.getElementById('barillet-essai'),r=document.getElementById('rouleau'),o=document.getElementById('ouvre'),devant=document.getElementById('devant');
+const F=[['Musique','#3d7a57'],['Navigateur','#a3453f'],['Messages','#5560ad'],['Photos','#3f7f94'],['Fichiers','#a67c33'],['Notes','#6a6f78']],n=F.length;let pos=0,but=0,v=0,im=0;
+const cases=F.map(([nom,c],i)=>{const b=document.createElement('button'),t=document.createElement('b'),s=document.createElement('span');b.tabIndex=-1;t.textContent=nom;s.style.background=c;b.append(t,s);b.onclick=()=>{const k=Math.round(ecart(i));k?tourne(k):choisit()};r.append(b);return b});
+const mod=a=>((a%n)+n)%n,ecart=i=>{const d=mod(i-pos);return d>n/2?d-n:d};
+function dessine(){cases.forEach((b,i)=>{const a=ecart(i)*44;b.style.visibility=Math.abs(a)>88||!r.classList.contains('la')?'hidden':'visible';b.style.transform=`translateZ(-232px) rotateX(${-a}deg) translateZ(232px)`;b.style.filter=`brightness(${Math.max(.1,Math.cos(a*Math.PI/180)**1.6)})`})}
+function tourne(k){but=Math.round(but)+k;cancelAnimationFrame(im);(function pas(){v=(v+(but-pos)*.13)*.66;pos+=v;if(Math.abs(but-pos)<.002&&Math.abs(v)<.002){pos=but;v=0}dessine();if(pos!==but)im=requestAnimationFrame(pas)})()}
+function montre(x){r.classList.toggle('la',x);o.style.visibility=x?'hidden':'visible';dessine()}
+function choisit(){const f=F[mod(Math.round(but))];devant.style.background=f[1];devant.textContent=f[0];montre(false);o.focus({preventScroll:true})}
+r.tabIndex=-1;r.setAttribute('role','group');r.setAttribute('aria-label','Rouleau des fenêtres : flèches pour tourner, Entrée pour choisir');r.style.outline='none';
+o.onclick=()=>{montre(true);r.focus({preventScroll:true})};
+r.addEventListener('keydown',k=>{if(k.key==='ArrowDown'||k.key==='ArrowUp'){k.preventDefault();tourne(k.key==='ArrowDown'?1:-1)}else if(k.key==='Enter'){k.preventDefault();choisit()}else if(k.key==='Escape'){montre(false);o.focus({preventScroll:true})}});
+r.addEventListener('wheel',w=>{w.preventDefault();tourne(Math.sign(w.deltaY))},{passive:false});
+let dy=null;r.addEventListener('touchstart',t=>{dy=t.touches[0].clientY},{passive:true});r.addEventListener('touchmove',t=>{t.preventDefault();const d=dy-t.touches[0].clientY;if(Math.abs(d)>45){tourne(Math.sign(d));dy=t.touches[0].clientY}},{passive:false});
+e.addEventListener('pointerdown',p=>{if(p.target===devant||p.target===e)montre(false)});
+but=pos=1;choisitSansFocus();function choisitSansFocus(){devant.style.background=F[1][1];devant.textContent=F[1][0];dessine()}})();
 // Chaque bouton pointe vers la dernière version publiée de son appli ; sinon le lien écrit dans la page sert.
 fetch('https://api.github.com/repos/Soukoumi/AllAppli/releases?per_page=100').then(r=>r.ok?r.json():[]).then(l=>{
   const n=t=>t.split('-v').pop().split('.').map(Number);

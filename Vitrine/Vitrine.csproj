@@ -10,10 +10,16 @@
     <AssemblyName>Vitrine</AssemblyName>
     <RootNamespace>Vitrine</RootNamespace>
     <Version>1.0.0</Version>
+    <!-- Vitrine reste ouvert toute la journée : on préfère peu de mémoire à la vitesse de calcul. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
     <Product>Vitrine</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Description>Des widgets posés directement sur ton bureau Windows.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
   <ItemGroup>
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />

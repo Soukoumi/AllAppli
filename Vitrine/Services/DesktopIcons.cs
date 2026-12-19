@@ -98,6 +98,25 @@ internal static class DesktopIcons
         }
     }
 
+    // Attend, sans presque rien coûter, qu'on appuie sur le bouton de la souris. Donne l'endroit où elle était juste avant.
+    internal static void OnPress(Action<System.Windows.Point> pressed) => new Thread(() =>
+    {
+        var last = default(NativePoint);
+        var down = false;
+        while (true)
+        {
+            Thread.Sleep(15);
+            var now = MouseDown;
+            if (!now) GetCursorPos(out last);
+            else if (!down)
+            {
+                var dpi = Math.Max(96, GetDpiForWindow(IconList())) / 96.0;
+                pressed(new System.Windows.Point(last.X / dpi, last.Y / dpi));
+            }
+            down = now;
+        }
+    }) { IsBackground = true }.Start();
+
     internal static bool CursorOnDesktop(out System.Windows.Point cursor)
     {
         GetCursorPos(out var point);
@@ -251,7 +270,12 @@ internal static class DesktopIcons
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
 
-    private static IntPtr IconList()
+    private static IntPtr iconList;
+
+    // Gardée : on la demande à chaque instant pendant un clic.
+    private static IntPtr IconList() => IsWindow(iconList) ? iconList : iconList = FindIconList();
+
+    private static IntPtr FindIconList()
     {
         var view = FindWindowEx(FindWindow("Progman", null), IntPtr.Zero, "SHELLDLL_DefView", null);
         for (var worker = IntPtr.Zero; view == IntPtr.Zero;)
@@ -265,6 +289,7 @@ internal static class DesktopIcons
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string? windowName);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string? windowName);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, nint w, nint l);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);

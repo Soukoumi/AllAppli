@@ -24,8 +24,32 @@ internal static class ImageService
         catch { return null; }
     }
 
+    private const int SmallIcon = 128;
+    private static readonly Dictionary<string, (DateTime Changed, BitmapSource Icon)> small = new(StringComparer.OrdinalIgnoreCase);
+
+    // L'icône d'une appli. Les petites sont gardées en mémoire : un groupe s'ouvre sans les relire.
+    internal static BitmapSource? ShellIcon(string path, double pixels)
+    {
+        // La corbeille change de dessin quand elle se remplit.
+        if (pixels > SmallIcon || path == DesktopIcons.RecycleBin) return ReadIcon(path);
+        var changed = DesktopIcons.IsSpecial(path) ? default : File.GetLastWriteTimeUtc(path);
+        if (small.TryGetValue(path, out var known) && known.Changed == changed) return known.Icon;
+        if (ReadIcon(path) is not { } icon) return null;
+        if (icon.PixelWidth > SmallIcon)
+        {
+            var scale = (double)SmallIcon / icon.PixelWidth;
+            // Une vraie copie réduite : la grande image n'est pas gardée derrière.
+            var reduced = new FormatConvertedBitmap(new TransformedBitmap(icon, new ScaleTransform(scale, scale)), PixelFormats.Pbgra32, null, 0);
+            var copy = new WriteableBitmap(reduced);
+            copy.Freeze();
+            icon = copy;
+        }
+        small[path] = (changed, icon);
+        return icon;
+    }
+
     // Grande icône nette d'un programme, raccourci ou fichier, comme dans l'explorateur.
-    internal static BitmapSource? ShellIcon(string path)
+    private static BitmapSource? ReadIcon(string path)
     {
         const int size = 256;
         IntPtr bitmap = IntPtr.Zero;

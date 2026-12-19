@@ -102,16 +102,9 @@ internal static class Widgets
 
     internal static FrameworkElement Build(WidgetWindow window)
     {
-        var config = window.Config;
-        var k = Scale(config.Size);
-        var radius = config.Corner switch { "Carré" => 8.0, "Bulle" => 999.0, _ => k < 0.8 ? 17.0 : 26.0 };
-        var background = config.Type == "photo" ? null : Picture(config.Background, (int)(500 * k), Stretch.UniformToFill);
-        var theme = ThemeOf(config);
-        if (config.Get("accent", "") is { Length: > 0 } accent)
-            try { theme = theme with { Accent = B(accent), OnAccent = IsLight(C(accent)) ? B("#17131F") : Brushes.White }; } catch (FormatException) { }
-        look = new Look(theme, k, radius, FontOf(config.Font), config.Shadow, config.Opacity, background, config);
+        SetLook(window);
         window.Clicked = window.DoubleClicked = null;
-        return config.Type switch
+        return window.Config.Type switch
         {
             "clock" => Clock(window),
             "music" => Music(window),
@@ -121,6 +114,18 @@ internal static class Widgets
             "group" => Group(window),
             _ => Photo(window)
         };
+    }
+
+    private static void SetLook(WidgetWindow window)
+    {
+        var config = window.Config;
+        var k = Scale(config.Size);
+        var radius = config.Corner switch { "Carré" => 8.0, "Bulle" => 999.0, _ => k < 0.8 ? 17.0 : 26.0 };
+        var background = config.Type == "photo" ? null : Picture(config.Background, (int)(500 * k), Stretch.UniformToFill);
+        var theme = ThemeOf(config);
+        if (config.Get("accent", "") is { Length: > 0 } accent)
+            try { theme = theme with { Accent = B(accent), OnAccent = IsLight(C(accent)) ? B("#17131F") : Brushes.White }; } catch (FormatException) { }
+        look = new Look(theme, k, radius, FontOf(config.Font), config.Shadow, config.Opacity, background, config);
     }
 
     // ---------- Briques ----------
@@ -416,7 +421,7 @@ internal static class Widgets
         window.DoubleClicked = () => Open(target!);
         var name = config.Get("name", "");
         if (name.Length == 0) name = NameOf(target!);
-        var icon = ImageService.ShellIcon(target!);
+        var icon = ImageService.ShellIcon(target!, (logoOnly ? 96 : 60) * k * Dpi);
         FrameworkElement logo = icon is not null
             ? new Image { Source = icon, Width = (logoOnly ? 96 : 60) * k, Height = (logoOnly ? 96 : 60) * k }
             : Icon("", (logoOnly ? 70 : 44) * k, theme.Foreground);
@@ -464,9 +469,11 @@ internal static class Widgets
 
     internal static string NameOf(string target) => DesktopIcons.NameOf(target);
 
+    private static double Dpi => Application.Current.Windows.Count > 0 ? VisualTreeHelper.GetDpi(Application.Current.Windows[0]).DpiScaleX : 1;
+
     private static FrameworkElement Logo(string target, double size)
     {
-        var icon = DesktopIcons.Exists(target) ? ImageService.ShellIcon(target) : null;
+        var icon = DesktopIcons.Exists(target) ? ImageService.ShellIcon(target, size * Dpi) : null;
         FrameworkElement logo = icon is not null
             ? new Image { Source = icon, Width = size, Height = size }
             : Icon("\uE8A5", size * 0.75, look.Theme.Foreground);
@@ -496,6 +503,9 @@ internal static class Widgets
             grid.Children.Add(logo);
         }
         window.Clicked = () => OpenGroup(window);
+        // Les logos qu'on ne voit qu'en ouvrant : préparés un par un quand le PC n'a rien d'autre à faire.
+        foreach (var target in apps.Skip(columns * columns))
+            window.Dispatcher.InvokeAsync(() => { if (DesktopIcons.Exists(target)) ImageService.ShellIcon(target, 1); }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         var card = Card(size, size, grid, 12 * k);
         card.Cursor = Cursors.Hand;
         var stack = new StackPanel();
@@ -513,15 +523,16 @@ internal static class Widgets
     internal static void OpenGroup(WidgetWindow window)
     {
         var config = window.Config;
-        Build(window);
+        SetLook(window);
         var theme = look.Theme;
-        var k = Math.Max(1, look.K);
+        // Toujours la même taille, compacte, même si le groupe est grand sur le bureau.
+        const double k = 0.74;
         // Les thèmes transparents seraient illisibles en grand : on prend un fond sombre presque plein.
         var solid = look.Image is null && (theme.Bare || config.Theme == "Verre");
         var ink = solid ? Brushes.White : theme.Foreground;
         var hover = look.Image is not null || solid || theme.LightText ? B("#2EFFFFFF") : B("#1A000000");
         var count = config.Targets.Count;
-        var panel = new UniformGrid { Columns = count <= 4 ? Math.Max(1, Math.Min(count, 2)) : count <= 9 ? 3 : 4, HorizontalAlignment = HorizontalAlignment.Center };
+        var panel = new UniformGrid { Columns = count <= 4 ? Math.Max(1, Math.Min(count, 2)) : count <= 9 ? 3 : count <= 16 ? 4 : 5, HorizontalAlignment = HorizontalAlignment.Center };
         var popup = new Window
         {
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ShowInTaskbar = false,
@@ -533,7 +544,7 @@ internal static class Widgets
             var logo = Logo(target, 72 * k);
             logo.HorizontalAlignment = HorizontalAlignment.Center;
             content.Children.Add(logo);
-            var label = Text(NameOf(target), 13 * k, ink, FontWeights.SemiBold);
+            var label = Text(NameOf(target), 12, ink, FontWeights.SemiBold);
             label.HorizontalAlignment = HorizontalAlignment.Center;
             label.Margin = new Thickness(6 * k, 10 * k, 6 * k, 0);
             content.Children.Add(label);
@@ -590,7 +601,7 @@ internal static class Widgets
         var root = new StackPanel();
         var title = Text(config.Get("name", "Groupe"), 26 * k, ink, FontWeights.Bold);
         title.HorizontalAlignment = HorizontalAlignment.Center;
-        title.MaxWidth = 380 * k;
+        title.MaxWidth = 340;
         title.Margin = new Thickness(0, 0, 0, 16 * k);
         root.Children.Add(title);
         root.Children.Add(new ScrollViewer
@@ -608,12 +619,14 @@ internal static class Widgets
             card.BorderThickness = new Thickness(1);
         }
         if (card.Background is { IsFrozen: false } background) background.Opacity = 1;
-        card.MinWidth = 300 * k;
+        card.MinWidth = 210;
         // Le panneau grandit depuis le petit groupe, qui reste caché tant qu'il est ouvert.
         var zoom = new ScaleTransform(0.6, 0.6);
         card.RenderTransformOrigin = new Point(0.5, 0.5);
         card.RenderTransform = zoom;
         card.Opacity = 0;
+        // Le panneau est dessiné une seule fois, puis juste agrandi : l'ouverture reste fluide.
+        card.CacheMode = new BitmapCache(Dpi);
         popup.Content = card;
         popup.Closed += (_, _) => window.Opacity = 1;
         popup.Loaded += (_, _) =>
@@ -623,8 +636,9 @@ internal static class Widgets
             popup.Top = Math.Clamp(window.Top + window.ActualHeight / 2 - popup.ActualHeight / 2, area.Top, area.Bottom - popup.ActualHeight);
             popup.Activate();
             window.Opacity = 0;
-            var duration = TimeSpan.FromMilliseconds(180);
+            var duration = TimeSpan.FromMilliseconds(130);
             var grow = new System.Windows.Media.Animation.DoubleAnimation(1, duration) { EasingFunction = new System.Windows.Media.Animation.CubicEase() };
+            grow.Completed += (_, _) => card.CacheMode = null;
             zoom.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
             zoom.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
             card.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, duration));

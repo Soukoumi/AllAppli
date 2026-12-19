@@ -23,6 +23,8 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Des petits widgets presque immobiles : sans la carte graphique, Vitrine prend deux fois moins de mémoire.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         base.OnStartup(e);
         singleInstance = new Mutex(true, "Vitrine-Widgets-Soukoumi", out var isNew);
         var updated = e.Args.Contains(UpdateService.Argument);
@@ -90,7 +92,15 @@ public partial class App : Application
         ShellMenu.Listen(AddFromDesktop);
         if (asked is not null) AddFromDesktop(asked);
         iconDrag.Tick += (_, _) => WatchIconDrag();
-        iconDrag.Start();
+        // Le suivi ne tourne que pendant un appui : le reste du temps, Vitrine dort.
+        DesktopIcons.OnPress(before => Dispatcher.InvokeAsync(() =>
+        {
+            lastUp = before;
+            if (iconDrag.IsEnabled) return;
+            wasDown = false;
+            iconDrag.Start();
+            WatchIconDrag();
+        }, System.Windows.Threading.DispatcherPriority.Input));
         UpdateService.CleanUp();
         if (updated) tray?.ShowBalloonTip(5000, "Vitrine est à jour", "Tu as les dernières nouveautés.", Forms.ToolTipIcon.None);
         else if (Board.AutoUpdate) CheckForUpdate();
@@ -183,7 +193,7 @@ public partial class App : Application
 
     // ---------- Icônes du bureau ----------
 
-    private readonly System.Windows.Threading.DispatcherTimer iconDrag = new() { Interval = TimeSpan.FromMilliseconds(15) };
+    private readonly System.Windows.Threading.DispatcherTimer iconDrag = new() { Interval = TimeSpan.FromMilliseconds(30) };
     private Point lastUp;
     private IconDropZone? dropZone;
     private Point? pressed;
@@ -272,13 +282,13 @@ public partial class App : Application
         {
             if (pressed is not null) released = DateTime.Now;
             pressed = null;
-            lastUp = DesktopIcons.CursorOnDesktop(out var idle) ? idle : new Point(double.NaN, double.NaN);
             // Un court délai, le temps que Windows livre l'icône lâchée.
             if (dropZone is not null && DateTime.Now - released > TimeSpan.FromMilliseconds(400))
             {
                 dropZone.Close();
                 dropZone = null;
             }
+            if (dropZone is null) iconDrag.Stop();
             return;
         }
         var onDesktop = DesktopIcons.CursorOnDesktop(out var cursor);

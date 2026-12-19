@@ -48,10 +48,20 @@ internal static class DesktopIcons
         {
             if (!File.Exists(path)) return !hidden;
             var current = File.GetAttributes(path);
-            File.SetAttributes(path, hidden ? current | flags : current & ~flags);
+            var wanted = hidden ? current | flags : current & ~flags;
+            if (wanted == current) return true;
+            File.SetAttributes(path, wanted);
+            Refresh();
             return true;
         }
         catch { return false; } // Bureau commun à tous les comptes : il faudrait être administrateur.
+    }
+
+    // Comme F5 sur le bureau. Sans ça, Windows garde en transparent une icône qui vient d'être masquée.
+    internal static void Refresh()
+    {
+        var view = GetParent(IconList());
+        if (view != IntPtr.Zero) PostMessage(view, 0x0111, 0x7103, 0);
     }
 
     internal static double IconSize
@@ -165,6 +175,8 @@ internal static class DesktopIcons
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string? windowName);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string? windowName);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, nint w, nint l);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
 }

@@ -84,6 +84,7 @@ public partial class App : Application
             if (rearrange || resized.Contains(config)) OpenSnapped(config);
             else Open(config);
         Save(); // Masque les raccourcis déjà rangés dans un groupe.
+        if (Board.HiddenByVitrine.Count > 0) DesktopIcons.Refresh();
         CreateTray();
         try { ShellMenu.Register(); } catch { }
         ShellMenu.Listen(AddFromDesktop);
@@ -173,7 +174,8 @@ public partial class App : Application
 
     // ---------- Icônes du bureau ----------
 
-    private readonly System.Windows.Threading.DispatcherTimer iconDrag = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    private readonly System.Windows.Threading.DispatcherTimer iconDrag = new() { Interval = TimeSpan.FromMilliseconds(15) };
+    private Point lastUp;
     private IconDropZone? dropZone;
     private Point? pressed;
     private DateTime released;
@@ -235,6 +237,7 @@ public partial class App : Application
         {
             if (pressed is not null) released = DateTime.Now;
             pressed = null;
+            lastUp = DesktopIcons.CursorOnDesktop(out var idle) ? idle : new Point(double.NaN, double.NaN);
             // Un court délai, le temps que Windows livre l'icône lâchée.
             if (dropZone is not null && DateTime.Now - released > TimeSpan.FromMilliseconds(400))
             {
@@ -247,17 +250,20 @@ public partial class App : Application
         if (pressed is null)
         {
             pressed = onDesktop && !Board.Locked ? cursor : new Point(double.NaN, double.NaN);
+            if (onDesktop) Icons(); // Déjà prêtes quand l'icône se met à bouger.
             return;
         }
         if (dropZone is not null || double.IsNaN(pressed.Value.X) || (cursor - pressed.Value).Length < 6) return;
         var all = Icons();
         var start = pressed.Value;
         // Parti du vide : c'est la sélection multiple de Windows, on n'y touche pas.
-        var dragged = all.FirstOrDefault(i => Rect.Inflate(i.Value, 14, 30).Contains(start) ).Key;
+        // Un geste très rapide a pu quitter l'icône avant qu'on le voie : on regarde aussi où était la souris juste avant.
+        var dragged = all.FirstOrDefault(i => IconDropZone.Cell(i.Value, all.Values).Contains(start)).Key
+            ?? all.FirstOrDefault(i => IconDropZone.Cell(i.Value, all.Values).Contains(lastUp)).Key;
         pressed = new Point(double.NaN, double.NaN);
         draggedIcon = dragged;
         if (dragged is null) return;
-        dropZone = new IconDropZone(all.Where(i => !DesktopIcons.IsSpecial(i.Key) && IconDropZone.IsApp(i.Key) && !i.Value.Contains(start)).ToDictionary(), Dropped, GroupIcons);
+        dropZone = new IconDropZone(all.Where(i => !DesktopIcons.IsSpecial(i.Key) && IconDropZone.IsApp(i.Key) && i.Key != dragged).ToDictionary(i => i.Key, i => IconDropZone.Cell(i.Value, all.Values)), Dropped, GroupIcons);
         dropZone.Show();
     }
 

@@ -186,8 +186,10 @@ public sealed class WidgetWindow : Window
         var source = HwndSource.FromHwnd(handle);
         source?.AddHook(OnMoving);
         dragging = true;
+        Host.Lift(this);
         try { DragMove(); } catch (InvalidOperationException) { }
         dragging = false;
+        DesktopPin.Drop();
         press.Stop();
         source?.RemoveHook(OnMoving);
         Host.EndDrag();
@@ -300,12 +302,10 @@ public sealed class WidgetWindow : Window
     {
         if (message != 0x0216) return IntPtr.Zero;
         GetCursorPos(out var cursor);
-        var dpi = VisualTreeHelper.GetDpi(this);
         var rect = Marshal.PtrToStructure<NativeRect>(lParam);
         var (width, height) = (rect.Right - rect.Left, rect.Bottom - rect.Top);
-        var spot = Host.Blocked(this, new Point((cursor.X - grab.X) / dpi.DpiScaleX, (cursor.Y - grab.Y) / dpi.DpiScaleY));
-        rect.Left = (int)Math.Round(spot.X * dpi.DpiScaleX);
-        rect.Top = (int)Math.Round(spot.Y * dpi.DpiScaleY);
+        rect.Left = cursor.X - grab.X;
+        rect.Top = cursor.Y - grab.Y;
         rect.Right = rect.Left + width;
         rect.Bottom = rect.Top + height;
         Marshal.StructureToPtr(rect, lParam, false);

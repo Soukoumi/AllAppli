@@ -124,13 +124,34 @@ internal static class DesktopPin
         return found;
     }
 
+    private static IntPtr lifted;
+
+    // Pendant un déplacement, les autres widgets passent dessous et celui-ci garde son rang.
+    internal static void Lift(Window window, IEnumerable<Window> others)
+    {
+        lifted = new WindowInteropHelper(window).Handle;
+        if (Peeking)
+        {
+            SetWindowPos(lifted, HwndTopMost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+            return;
+        }
+        foreach (var other in others)
+            SetWindowPos(new WindowInteropHelper(other).Handle, HwndBottom, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+    }
+
+    internal static void Drop() => lifted = IntPtr.Zero;
+
     private static IntPtr Hook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (message != WmWindowPosChanging || Peeking) return IntPtr.Zero;
         if ((GetWindowLongPtr(hwnd, GwlStyle).ToInt64() & WsChild) != 0) return IntPtr.Zero;
         var position = Marshal.PtrToStructure<WindowPos>(lParam);
-        position.HwndInsertAfter = HwndBottom;
-        position.Flags &= ~SwpNoZOrder;
+        if (hwnd == lifted) position.Flags |= SwpNoZOrder;
+        else
+        {
+            position.HwndInsertAfter = HwndBottom;
+            position.Flags &= ~SwpNoZOrder;
+        }
         Marshal.StructureToPtr(position, lParam, false);
         return IntPtr.Zero;
     }

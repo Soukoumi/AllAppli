@@ -355,26 +355,8 @@ public partial class App : Application
         }
     }
 
-    // Ce qu'on déplace bute contre les widgets et glisse le long du bord le plus proche.
-    // Une appli passe sur les groupes, pour y entrer. Les applis ne bloquent jamais : sinon on ne
-    // pourrait plus les regrouper, et un widget resterait coincé au milieu des icônes.
-    internal Point Blocked(WidgetWindow dragged, Point wanted)
-    {
-        var isApp = dragged.Config.Type == "shortcut";
-        var walls = windows.Where(w => w != dragged && w.IsVisible && w.Config.Type != "shortcut" && !(isApp && w.Config.Type == "group"))
-            .Select(w => CardOf(w, w.Left, w.Top)).ToList();
-        var card = CardOf(dragged, wanted.X, wanted.Y);
-        bool Free(double x, double y) => !walls.Any(w => x < w.Right && x + card.Width > w.Left && y < w.Bottom && y + card.Height > w.Top);
-        if (Free(card.X, card.Y)) return wanted;
-        var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        var xs = walls.SelectMany(w => new[] { w.Left - card.Width, w.Right }).Append(card.X)
-            .Where(x => x == card.X || x >= screen.Left && x + card.Width <= screen.Right).ToList();
-        var ys = walls.SelectMany(w => new[] { w.Top - card.Height, w.Bottom }).Append(card.Y)
-            .Where(y => y == card.Y || y >= screen.Top && y + card.Height <= screen.Bottom).ToList();
-        var best = xs.SelectMany(x => ys.Select(y => new Point(x, y))).Where(p => Free(p.X, p.Y))
-            .OrderBy(p => Math.Pow(p.X - card.X, 2) + Math.Pow(p.Y - card.Y, 2)).Cast<Point?>().FirstOrDefault();
-        return best is { } b ? new Point(b.X - 18, b.Y - 18) : new Point(dragged.Left, dragged.Top);
-    }
+    // Ce qu'on déplace passe par-dessus tout le reste.
+    internal void Lift(WidgetWindow dragged) => DesktopPin.Lift(dragged, windows.Where(w => w != dragged));
 
     // Un seul widget montre ses coins à la fois.
     private WidgetWindow? selected;

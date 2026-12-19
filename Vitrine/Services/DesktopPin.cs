@@ -61,6 +61,15 @@ internal static class DesktopPin
         if (desktop != IntPtr.Zero) SetWindowLongPtr(handle, GwlpHwndParent, desktop);
     }
 
+    // Toujours devant les icônes, même quand les widgets sont derrière.
+    internal static void PlaceAbove(Window window, double x, double y)
+    {
+        var behind = BehindIcons;
+        BehindIcons = false;
+        Place(window, x, y);
+        BehindIcons = behind;
+    }
+
     // x et y sont en coordonnées WPF (pixels indépendants) sur l'écran.
     internal static void Place(Window window, double x, double y)
     {
@@ -125,6 +134,9 @@ internal static class DesktopPin
         Marshal.StructureToPtr(position, lParam, false);
         return IntPtr.Zero;
     }
+
+    // Un widget n'a pas le clavier : WPF ne voit donc pas toujours la touche Ctrl.
+    internal static bool CtrlDown => (GetAsyncKeyState(0x11) & 0x8000) != 0;
 
     // Vrai si on vient de cliquer sur une fenêtre qui n’est pas à Vitrine.
     internal static bool ClickedElsewhere()

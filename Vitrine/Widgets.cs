@@ -3,9 +3,11 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Vitrine.Models;
 using Vitrine.Services;
@@ -23,7 +25,7 @@ internal static class Widgets
     ];
 
     internal static readonly string[] Themes = ["Nuit", "Clair", "Rose", "Océan", "Forêt", "Lilas", "Soleil", "Verre", "Sans fond"];
-    internal static readonly (string Key, string Label)[] Sizes = [("S", "Petite"), ("M", "Moyenne"), ("L", "Grande"), ("XL", "Très grande")];
+    internal static readonly (string Key, string Label)[] Sizes = [("XS", "Comme une icône"), ("S", "Petite"), ("M", "Moyenne"), ("L", "Grande"), ("XL", "Très grande")];
     internal static readonly (double Value, string Label)[] Opacities = [(1, "Opaque"), (0.85, "85 %"), (0.7, "70 %"), (0.5, "50 %"), (0.3, "30 %")];
     internal static readonly (string Key, string Label)[] Corners = [("Carré", "Carrés"), ("Rond", "Arrondis"), ("Bulle", "Très ronds")];
     internal static readonly (string Key, string Label)[] Fonts = [("Moderne", "Moderne"), ("Compacte", "Compacte"), ("Machine", "Machine à écrire"), ("Classique", "Classique"), ("Fun", "Fun")];
@@ -31,7 +33,7 @@ internal static class Widgets
     private static readonly string[] ImageExtensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".tif", ".tiff"];
 
     internal sealed record Theme(Brush Background, Brush Foreground, Brush Muted, Brush Border, Brush Accent, Brush OnAccent, bool LightText = true, bool Bare = false);
-    private sealed record Look(Theme Theme, double K, double Radius, FontFamily Font, bool Shadow, double Opacity, ImageBrush? Image);
+    private sealed record Look(Theme Theme, double K, double Radius, FontFamily Font, bool Shadow, double Opacity, ImageBrush? Image, WidgetConfig Config);
 
     private static readonly CultureInfo French = new("fr-FR");
     private static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
@@ -69,18 +71,26 @@ internal static class Widgets
         _ => new(G("#EE1C1A2B", "#EE2B2542"), Brushes.White, B("#A8FFFFFF"), B("#30FFFFFF"), G("#FFC76B", "#FF7DA8"), B("#17131F"))
     };
 
+    private static bool IsLight(Color color) => (0.299 * color.R + 0.587 * color.G + 0.114 * color.B) / 255 > 0.62;
+
     private static Theme Custom(string hex)
     {
         Color color;
         try { color = C(hex); } catch { color = C("#7C5CFF"); }
         var light = Color.FromRgb((byte)(color.R + (255 - color.R) * 0.35), (byte)(color.G + (255 - color.G) * 0.35), (byte)(color.B + (255 - color.B) * 0.35));
-        var dark = (0.299 * color.R + 0.587 * color.G + 0.114 * color.B) / 255 > 0.62;
+        var dark = IsLight(color);
         var text = dark ? B("#17131F") : (Brush)Brushes.White;
         return new(G(Color.FromArgb(0xF5, color.R, color.G, color.B), Color.FromArgb(0xF5, light.R, light.G, light.B)), text,
             dark ? B("#8517131F") : B("#DDFFFFFF"), B("#55FFFFFF"), text, new SolidColorBrush(color), LightText: !dark);
     }
 
-    private static double Scale(string size) => size switch { "S" => 0.8, "L" => 1.3, "XL" => 1.6, _ => 1.0 };
+    internal static double Scale(string size) => size switch
+    {
+        "XS" => 0.5, "S" => 0.8, "L" => 1.3, "XL" => 1.6, "M" => 1.0,
+        // Taille libre, choisie au curseur ou avec Ctrl + molette.
+        _ => double.TryParse(size, CultureInfo.InvariantCulture, out var free) ? Math.Clamp(free, MinScale, MaxScale) : 1.0
+    };
+    internal const double MinScale = 0.4, MaxScale = 3;
 
     private static FontFamily FontOf(string key) => key switch
     {
@@ -95,9 +105,12 @@ internal static class Widgets
     {
         var config = window.Config;
         var k = Scale(config.Size);
-        var radius = config.Corner switch { "Carré" => 8.0, "Bulle" => 999.0, _ => 26.0 };
+        var radius = config.Corner switch { "Carré" => 8.0, "Bulle" => 999.0, _ => k < 0.8 ? 17.0 : 26.0 };
         var background = config.Type == "photo" ? null : Picture(config.Background, (int)(500 * k), Stretch.UniformToFill);
-        look = new Look(ThemeOf(config), k, radius, FontOf(config.Font), config.Shadow, config.Opacity, background);
+        var theme = ThemeOf(config);
+        if (config.Get("accent", "") is { Length: > 0 } accent)
+            try { theme = theme with { Accent = B(accent), OnAccent = IsLight(C(accent)) ? B("#17131F") : Brushes.White }; } catch (FormatException) { }
+        look = new Look(theme, k, radius, FontOf(config.Font), config.Shadow, config.Opacity, background, config);
         window.Clicked = null;
         return config.Type switch
         {
@@ -124,6 +137,19 @@ internal static class Widgets
         return brush;
     }
 
+    // Le morceau d'image choisi dans « Recadrer » : zoom et position, sans jamais déformer.
+    private static void Crop(ImageBrush brush, WidgetConfig config, double width, double height)
+    {
+        if (brush.Stretch == Stretch.Uniform || brush.ImageSource is not BitmapSource image || !(width > 0) || !(height > 0)) return;
+        var frame = width / height;
+        var ratio = (double)image.PixelWidth / image.PixelHeight;
+        var zoom = Math.Max(1, config.Number("zoom", 100) / 100);
+        var w = (ratio > frame ? frame / ratio : 1) / zoom;
+        var h = (ratio > frame ? 1 : ratio / frame) / zoom;
+        brush.Viewbox = new Rect((1 - w) * config.Number("panx", 50) / 100, (1 - h) * config.Number("pany", 50) / 100, w, h);
+        brush.Stretch = Stretch.Fill;
+    }
+
     private static DropShadowEffect Shadow() => new() { BlurRadius = 26, ShadowDepth = 5, Direction = 270, Opacity = 0.35 };
 
     private static Border Card(double width, double height, UIElement child, double padding)
@@ -132,7 +158,11 @@ internal static class Widgets
         var bare = theme.Bare && look.Image is null;
         var radius = Math.Min(look.Radius, Math.Min(width, height) / 2);
         Brush background;
-        if (look.Image is not null) background = look.Image;
+        if (look.Image is not null)
+        {
+            Crop(look.Image, look.Config, width, height);
+            background = look.Image;
+        }
         else background = theme.Background.CloneCurrentValue();
         background.Opacity = look.Opacity;
         var inner = new Grid();
@@ -224,10 +254,14 @@ internal static class Widgets
         var align = config.Get("align", "Gauche") switch { "Centre" => HorizontalAlignment.Center, "Droite" => HorizontalAlignment.Right, _ => HorizontalAlignment.Left };
         var thin = config.Get("weight", "Gras") == "Fins";
         var time = Text("", 72 * k, theme.Foreground, thin ? FontWeights.Light : FontWeights.Bold);
+        // Sans ça, Georgia dessine des chiffres à l'ancienne, les uns plus hauts ou plus bas que les autres.
+        Typography.SetNumeralStyle(time, FontNumeralStyle.Lining);
+        Typography.SetNumeralAlignment(time, FontNumeralAlignment.Tabular);
         time.Margin = new Thickness(-2 * k, -12 * k, 0, showDate ? -6 * k : -8 * k);
         time.HorizontalAlignment = align;
         var date = Text("", 17 * k, theme.Muted, FontWeights.SemiBold);
         date.HorizontalAlignment = align;
+        Typography.SetNumeralStyle(date, FontNumeralStyle.Lining);
         void Tick()
         {
             var now = DateTime.Now;
@@ -282,6 +316,7 @@ internal static class Widgets
             window.Every(TimeSpan.FromMinutes(Math.Max(1, minutes)), Next);
         }
         var brush = Picture(path, (int)(Math.Max(width, height) * 1.5), config.Get("fit", "Remplir") == "Entière" ? Stretch.Uniform : Stretch.UniformToFill);
+        if (brush is not null) Crop(brush, config, width, height);
         if (brush is null)
         {
             window.Clicked = () => ChoosePhoto(window);
@@ -374,7 +409,6 @@ internal static class Widgets
         var size = 136 * k;
         var target = config.Target;
         var logoOnly = config.Get("style", "Logo") == "Logo";
-        if (config.IsDesktopIcon && target is not null) return DesktopIcon(window, target);
         if (!DesktopIcons.Exists(target))
         {
             window.Clicked = () => ChooseTarget(window);
@@ -410,50 +444,6 @@ internal static class Widgets
         var card = Card(size, size, stack, 10 * k);
         card.ToolTip = name;
         return card;
-    }
-
-    // Une icône du bureau : petite, avec son nom dessous, et double-clic pour ouvrir, comme sous Windows.
-    private static FrameworkElement DesktopIcon(WidgetWindow window, string target)
-    {
-        var config = window.Config;
-        var k = look.K;
-        var last = DateTime.MinValue;
-        window.Clicked = () =>
-        {
-            var now = DateTime.Now;
-            var isDouble = (now - last).TotalMilliseconds <= System.Windows.Forms.SystemInformation.DoubleClickTime;
-            last = isDouble ? DateTime.MinValue : now;
-            if (isDouble) Open(target);
-        };
-        var name = config.Get("name", "");
-        if (name.Length == 0) name = NameOf(target);
-        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Opacity = look.Opacity };
-        var logo = Logo(target, 40 * k);
-        logo.HorizontalAlignment = HorizontalAlignment.Center;
-        stack.Children.Add(logo);
-        if (config.Get("showname", "oui") == "oui")
-        {
-            var label = Text(name, 11.5 * k, Brushes.White, FontWeights.Normal);
-            label.TextAlignment = TextAlignment.Center;
-            label.TextWrapping = TextWrapping.Wrap;
-            label.TextTrimming = TextTrimming.CharacterEllipsis;
-            label.LineHeight = 14 * k;
-            label.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-            label.MaxHeight = 28 * k;
-            label.Margin = new Thickness(0, 4 * k, 0, 0);
-            label.Effect = new DropShadowEffect { BlurRadius = 5, ShadowDepth = 1, Direction = 270, Opacity = 1 };
-            stack.Children.Add(label);
-        }
-        // Presque transparent, pour que toute la case réagisse à la souris et pas seulement le dessin.
-        var idle = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
-        var tile = new Border
-        {
-            Width = 80 * k, Height = 80 * k, Margin = new Thickness(18), CornerRadius = new CornerRadius(8),
-            Background = idle, Child = stack, ToolTip = name
-        };
-        tile.MouseEnter += (_, _) => tile.Background = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
-        tile.MouseLeave += (_, _) => tile.Background = idle;
-        return tile;
     }
 
     internal static void ChooseTarget(WidgetWindow window)
@@ -511,9 +501,10 @@ internal static class Widgets
         card.Cursor = Cursors.Hand;
         var stack = new StackPanel();
         stack.Children.Add(card);
-        var name = Text(config.Get("name", "Groupe"), 14 * k, Brushes.White, FontWeights.SemiBold);
+        var name = Text(config.Get("name", "Groupe"), Math.Max(12, 14 * k), Brushes.White, k < 0.8 ? FontWeights.Normal : FontWeights.SemiBold);
+        name.MaxWidth = size + 24;
         name.HorizontalAlignment = HorizontalAlignment.Center;
-        name.Margin = new Thickness(0, -10 * k, 0, 10);
+        name.Margin = new Thickness(0, k < 0.8 ? -14 : -10 * k, 0, 10);
         name.Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 1, Direction = 270, Opacity = 0.9 };
         stack.Children.Add(name);
         return stack;
@@ -555,17 +546,25 @@ internal static class Widgets
             item.MouseEnter += (_, _) => item.Background = hover;
             item.MouseLeave += (_, _) => item.Background = Brushes.Transparent;
             var app = target;
-            // Clic : ouvre l'appli. Maintenir et glisser : sort l'appli du groupe, comme sur téléphone.
+            // Clic : ouvre l'appli. Glisser dans le panneau : la range ailleurs. Glisser dehors : la sort du groupe.
             Point? start = null;
+            var moving = false;
             item.MouseLeftButtonDown += (_, e) => { start = e.GetPosition(popup); item.CaptureMouse(); e.Handled = true; };
             item.MouseMove += (_, e) =>
             {
                 if (start is null || e.LeftButton != MouseButtonState.Pressed) return;
-                var delta = e.GetPosition(popup) - start.Value;
-                if (Math.Abs(delta.X) + Math.Abs(delta.Y) < 10) return;
+                var cursor = e.GetPosition(popup);
+                if (!moving && (cursor - start.Value).Length < 10) return;
+                moving = true;
+                item.Opacity = 0.55;
+                if (new Rect(18, 18, popup.ActualWidth - 36, popup.ActualHeight - 36).Contains(cursor))
+                {
+                    MoveInside(panel, item, e.GetPosition(panel), config.Targets);
+                    return;
+                }
                 start = null;
                 item.ReleaseMouseCapture();
-                var screen = popup.PointToScreen(e.GetPosition(popup));
+                var screen = popup.PointToScreen(cursor);
                 var dip = PresentationSource.FromVisual(popup)?.CompositionTarget?.TransformFromDevice.Transform(screen) ?? screen;
                 popup.Close();
                 ((App)Application.Current).DragOutOfGroup(window, app, dip);
@@ -575,7 +574,15 @@ internal static class Widgets
                 if (start is null) return;
                 start = null;
                 item.ReleaseMouseCapture();
+                item.Opacity = 1;
                 e.Handled = true;
+                if (moving)
+                {
+                    moving = false;
+                    Save();
+                    window.Rebuild();
+                    return;
+                }
                 popup.Close();
                 Open(app);
             };
@@ -628,6 +635,24 @@ internal static class Widgets
         popup.Show();
     }
 
+    // Met l'appli traînée à la place de celle qui est sous la souris ; les autres se décalent.
+    internal static void MoveInside(Panel panel, UIElement item, Point cursor, List<string> targets)
+    {
+        var from = panel.Children.IndexOf(item);
+        var to = -1;
+        for (var i = 0; i < panel.Children.Count && to < 0; i++)
+            if (new Rect(panel.Children[i].TranslatePoint(new Point(), panel), panel.Children[i].RenderSize).Contains(cursor)) to = i;
+        if (to < 0 || to == from) return;
+        var captured = item.IsMouseCaptured;
+        panel.Children.RemoveAt(from);
+        panel.Children.Insert(to, item);
+        var target = targets[from];
+        targets.RemoveAt(from);
+        targets.Insert(to, target);
+        panel.UpdateLayout();
+        if (captured) item.CaptureMouse();
+    }
+
     internal static void AddToGroup(WidgetWindow window)
     {
         var dialog = new OpenFileDialog
@@ -639,11 +664,6 @@ internal static class Widgets
         window.Config.Targets.AddRange(dialog.FileNames.Where(f => !window.Config.Targets.Contains(f)));
         Save();
         window.Rebuild();
-    }
-
-    internal static void Reveal(string target)
-    {
-        try { Process.Start("explorer.exe", "/select,\"" + target + "\""); } catch { }
     }
 
     internal static void Open(string target)
@@ -772,12 +792,14 @@ internal static class Widgets
         texts.Children.Add(artist);
         if (showControls)
         {
+            Brush arrows = theme.Foreground;
+            try { if (config.Get("arrows", "") is { Length: > 0 } chosen) arrows = B(chosen); } catch (FormatException) { }
             var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8 * k, 0, 0) };
-            controls.Children.Add(Tap(Icon("", 15 * k, theme.Foreground), 34 * k, Brushes.Transparent, () => Do(MediaService.PreviousAsync)));
+            controls.Children.Add(Tap(Icon("", 15 * k, arrows), 34 * k, Brushes.Transparent, () => Do(MediaService.PreviousAsync)));
             var playButton = Tap(play, 38 * k, theme.Accent, () => Do(MediaService.PlayPauseAsync));
             playButton.Margin = new Thickness(6 * k, 0, 6 * k, 0);
             controls.Children.Add(playButton);
-            controls.Children.Add(Tap(Icon("", 15 * k, theme.Foreground), 34 * k, Brushes.Transparent, () => Do(MediaService.NextAsync)));
+            controls.Children.Add(Tap(Icon("", 15 * k, arrows), 34 * k, Brushes.Transparent, () => Do(MediaService.NextAsync)));
             texts.Children.Add(controls);
         }
         var grid = new Grid();

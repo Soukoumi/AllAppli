@@ -23,6 +23,10 @@ public sealed class WidgetConfig
     // Une icône du bureau reprise par Vitrine.
     internal bool IsDesktopIcon => Type == "shortcut" && Get("desktop", "non") == "oui";
 
+    public double Number(string key, double fallback) =>
+        double.TryParse(Get(key, ""), System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : fallback;
+    public void Set(string key, double value) => Set(key, value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+
     public string Get(string key, string fallback) => Options.TryGetValue(key, out var value) ? value : fallback;
     public void Set(string key, string? value)
     {
@@ -38,7 +42,6 @@ public sealed class WidgetBoard
     public bool FirstRunDone { get; set; }
     public bool BehindIcons { get; set; }
     public int Version { get; set; }
-    // Vitrine affiche lui-même les icônes du bureau, à la place de Windows.
-    public bool DesktopIcons { get; set; }
-    public List<string> HiddenIcons { get; set; } = [];
+    // Raccourcis du bureau rangés dans un groupe, donc masqués par Vitrine. À remettre quand ils en sortent.
+    public List<string> HiddenByVitrine { get; set; } = [];
 }

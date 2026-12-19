@@ -3,8 +3,7 @@ using Microsoft.Win32;
 
 namespace Vitrine.Services;
 
-// Les icônes du bureau Windows : les lister, les masquer pendant que Vitrine les affiche, les remettre ensuite.
-// Aucun fichier n'est touché, et rien n'est écrit dans les réglages de Windows.
+// Les icônes du bureau Windows : où elles sont, et masquer celles qu'on range dans un groupe.
 internal static class DesktopIcons
 {
     internal static readonly string[] Folders =
@@ -21,6 +20,8 @@ internal static class DesktopIcons
         ("{59031A47-3F72-44A7-89C5-5595FE6B30EE}", "shell:UsersFilesFolder", "Mes fichiers", false)
     ];
 
+    internal const string RecycleBin = "shell:RecycleBinFolder";
+
     internal static bool IsSpecial(string target) => target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
 
     internal static bool OnDesktop(string target) => IsSpecial(target)
@@ -35,23 +36,43 @@ internal static class DesktopIcons
         return Directory.Exists(target) ? Path.GetFileName(target) : Path.GetFileNameWithoutExtension(target);
     }
 
-    // Renvoie null si un dossier est illisible : on ne veut pas croire que tout a été supprimé.
-    internal static List<string>? List()
+    // Un raccourci posé sur le bureau : le seul genre de fichier que Vitrine masque.
+    internal static bool IsDesktopShortcut(string target) => !IsSpecial(target) && OnDesktop(target)
+        && Path.GetExtension(target).ToLowerInvariant() is (".lnk" or ".url");
+
+    // « Caché » ne suffit pas : beaucoup de PC affichent les fichiers cachés. Avec « système » en plus, l'icône disparaît vraiment.
+    internal static bool SetHidden(string path, bool hidden)
     {
+        const FileAttributes flags = FileAttributes.Hidden | FileAttributes.System;
         try
         {
-            var items = new List<string>();
-            using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"))
-                foreach (var (id, target, _, shown) in Special)
-                    if (key?.GetValue(id) is int hidden ? hidden == 0 : shown) items.Add(target);
-            foreach (var folder in Folders.Distinct(StringComparer.OrdinalIgnoreCase))
-                items.AddRange(new DirectoryInfo(folder).EnumerateFileSystemInfos()
-                    .Where(f => (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
-                    .Select(f => f.FullName).Order(StringComparer.CurrentCultureIgnoreCase));
-            return items;
+            if (!File.Exists(path)) return !hidden;
+            var current = File.GetAttributes(path);
+            File.SetAttributes(path, hidden ? current | flags : current & ~flags);
+            return true;
         }
-        catch { return null; }
+        catch { return false; } // Bureau commun à tous les comptes : il faudrait être administrateur.
     }
+
+    internal static double IconSize
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Bags\1\Desktop");
+            return key?.GetValue("IconSize") is int size and >= 16 and <= 256 ? size : 48;
+        }
+    }
+
+    internal static bool CursorOnDesktop(out System.Windows.Point cursor)
+    {
+        GetCursorPos(out var point);
+        var list = IconList();
+        var dpi = Math.Max(96, GetDpiForWindow(list)) / 96.0;
+        cursor = new System.Windows.Point(point.X / dpi, point.Y / dpi);
+        return list != IntPtr.Zero && WindowFromPoint(point) == list;
+    }
+
+    internal static bool MouseDown => (GetAsyncKeyState(1) & 0x8000) != 0;
 
     internal static void Show(bool visible)
     {
@@ -125,6 +146,9 @@ internal static class DesktopIcons
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)] private static extern void SHGetNameFromIDList(IntPtr pidl, uint form, [MarshalAs(UnmanagedType.LPWStr)] out string name);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(NativePoint point);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
 
     private static IntPtr IconList()

@@ -61,13 +61,21 @@ public sealed class WidgetWindow : Window
         AllowDrop = true;
         DragOver += (_, e) =>
         {
-            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
+            var link = (e.AllowedEffects & DragDropEffects.Link) != 0 ? DragDropEffects.Link : DragDropEffects.Copy;
+            e.Effects = Host.Dropped(e.Data).Length > 0 ? link : DragDropEffects.None;
             e.Handled = true;
         };
         Drop += (_, e) =>
         {
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0) Host.DropFiles(this, files);
+            if (Host.Dropped(e.Data) is { Length: > 0 } files) Host.DropFiles(this, files);
             e.Handled = true;
+        };
+        PreviewMouseWheel += (_, e) =>
+        {
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == 0 && !DesktopPin.CtrlDown || Host.Board.Locked) return;
+            e.Handled = true;
+            SetScale(Widgets.Scale(Config.Size) + (e.Delta > 0 ? 0.05 : -0.05));
+            Changed();
         };
         // Pendant qu'on traîne une appli, celle qu'on survole grossit : c'est là que le groupe se créera.
         // Le quadrillage n'apparaît qu'au premier vrai mouvement, pas à chaque clic.
@@ -123,6 +131,23 @@ public sealed class WidgetWindow : Window
         // Une appli lâchée sur une autre appli (ou sur un groupe) crée un groupe, comme sur téléphone.
         if (Config.Type == "shortcut" && Config.Target is not null && Host.TryGroup(this)) return;
         Host.SnapToGrid(this);
+    }
+
+    private void SetScale(double scale) => Config.Size = Math.Clamp(scale, Widgets.MinScale, Widgets.MaxScale).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+    private void AskSize() => SliderDialog.Show("Taille du widget",
+        [("Taille", Widgets.MinScale * 100, Widgets.MaxScale * 100, Widgets.Scale(Config.Size) * 100, " %", v => SetScale(v / 100))], Rebuild, Changed);
+
+    private void AskCrop() => SliderDialog.Show("Recadrer l’image",
+    [
+        ("Zoom", 100, 400, Config.Number("zoom", 100), " %", v => Config.Set("zoom", v)),
+        ("Gauche / droite", 0, 100, Config.Number("panx", 50), " %", v => Config.Set("panx", v)),
+        ("Haut / bas", 0, 100, Config.Number("pany", 50), " %", v => Config.Set("pany", v))
+    ], Rebuild, Changed);
+
+    private void AskColor(string option)
+    {
+        if (ChooseColor(Config.Get(option, "#FF7DA8")) is { } color) Option(option, color);
     }
 
     internal void Drag()
@@ -190,8 +215,10 @@ public sealed class WidgetWindow : Window
                 if (Config.Get("folder", "").Length > 0)
                 {
                     menu.Items.Add(Choices("Changer d’image toutes les", [("1", "1 minute"), ("5", "5 minutes"), ("15", "15 minutes"), ("60", "1 heure")], "interval", "5"));
-                    menu.Items.Add(Item("Arrêter le diaporama", () => { Config.Set("folder", null); Changed(); }));
+                    menu.Items.Add(Item("Arrêter le diaporama", () => { Config.Set("folder", (string?)null); Changed(); }));
                 }
+                if ((Config.Image is not null || Config.Get("folder", "").Length > 0) && Config.Get("fit", "Remplir") != "Entière")
+                    menu.Items.Add(Item("Recadrer l’image…", AskCrop));
                 if (Config.Image is not null) menu.Items.Add(Item("Enlever l’image", () => { Config.Image = null; Changed(); }));
                 menu.Items.Add(new Separator());
                 menu.Items.Add(Choices("Forme", [("Carré", "Carrée"), ("Rond", "Ronde"), ("Portrait", "Portrait"), ("Paysage", "Paysage")], "shape", "Carré"));
@@ -202,13 +229,6 @@ public sealed class WidgetWindow : Window
                     menu.Items.Add(Choices("Inclinaison", [("-6", "Penchée à gauche"), ("0", "Droite"), ("6", "Penchée à droite")], "tilt", "0"));
                 }
                 menu.Items.Add(Choices("Ajustement", [("Remplir", "Remplir le cadre"), ("Entière", "Image entière")], "fit", "Remplir"));
-                break;
-            case "shortcut" when Config.IsDesktopIcon:
-                menu.Items.Add(Item("Ouvrir", () => Widgets.Open(Config.Target!)));
-                if (!DesktopIcons.IsSpecial(Config.Target!))
-                    menu.Items.Add(Item("Voir dans le dossier du bureau", () => Widgets.Reveal(Config.Target!)));
-                menu.Items.Add(Item("Renommer (dans Vitrine)…", () => Ask("Nom de l’icône", "name", "")));
-                menu.Items.Add(Toggle("Afficher le nom", "showname", "oui"));
                 break;
             case "shortcut":
                 menu.Items.Add(Item("Choisir une appli ou un fichier…", () => Widgets.ChooseTarget(this)));
@@ -221,6 +241,8 @@ public sealed class WidgetWindow : Window
                 menu.Items.Add(Item("Ouvrir", () => Widgets.OpenGroup(this)));
                 menu.Items.Add(Item("Renommer…", () => Ask("Nom du groupe", "name", "Groupe")));
                 menu.Items.Add(Item("Ajouter des applis…", () => Widgets.AddToGroup(this)));
+                if (!Config.Targets.Contains(DesktopIcons.RecycleBin))
+                    menu.Items.Add(Item("Ajouter la corbeille", () => { Config.Targets.Add(DesktopIcons.RecycleBin); Changed(); }));
                 if (Config.Targets.Count > 0)
                 {
                     var remove = new MenuItem { Header = "Retirer du groupe" };
@@ -252,8 +274,10 @@ public sealed class WidgetWindow : Window
         menu.Items.Add(new Separator());
 
         var size = new MenuItem { Header = "Taille" };
-        foreach (var (code, label) in Widgets.Sizes)
+        foreach (var (code, label) in Widgets.Sizes.Where(z => z.Key != "XS" || Config.Type is "group" or "shortcut"))
             size.Items.Add(Item(label, () => { Config.Size = code; Changed(); }, Config.Size == code));
+        size.Items.Add(new Separator());
+        size.Items.Add(Item("Taille libre…    Ctrl + molette", AskSize, !Widgets.Sizes.Any(z => z.Key == Config.Size)));
         menu.Items.Add(size);
 
         var look = new MenuItem { Header = "Apparence" };
@@ -263,6 +287,14 @@ public sealed class WidgetWindow : Window
         colors.Items.Add(new Separator());
         colors.Items.Add(Item("Ma couleur…", PickColor, Config.Theme == "Perso"));
         look.Items.Add(colors);
+        if (Config.Type is "music" or "calendar")
+        {
+            var buttons = new MenuItem { Header = Config.Type == "music" ? "Couleur des boutons" : "Couleur du jour" };
+            buttons.Items.Add(Item(Config.Type == "music" ? "Bouton lecture…" : "Choisir…", () => AskColor("accent")));
+            if (Config.Type == "music") buttons.Items.Add(Item("Précédent et suivant…", () => AskColor("arrows")));
+            buttons.Items.Add(Item("Couleurs d’origine", () => { Config.Set("accent", (string?)null); Config.Set("arrows", (string?)null); Changed(); }));
+            look.Items.Add(buttons);
+        }
         var opacity = new MenuItem { Header = "Transparence" };
         foreach (var (value, label) in Widgets.Opacities)
             opacity.Items.Add(Item(label, () => { Config.Opacity = value; Changed(); }, Math.Abs(Config.Opacity - value) < 0.01));
@@ -276,24 +308,24 @@ public sealed class WidgetWindow : Window
             fonts.Items.Add(Item(label, () => { Config.Font = key; Changed(); }, Config.Font == key));
         look.Items.Add(fonts);
         look.Items.Add(Item("Ombre", () => { Config.Shadow = !Config.Shadow; Changed(); }, Config.Shadow));
-        if (Config.Type != "photo" && !Config.IsDesktopIcon)
+        if (Config.Type != "photo")
         {
             look.Items.Add(new Separator());
             look.Items.Add(Item("Image ou GIF de fond…", () => Widgets.ChooseBackground(this)));
+            if (Config.Background is not null) look.Items.Add(Item("Recadrer l’image de fond…", AskCrop));
             if (Config.Background is not null) look.Items.Add(Item("Enlever l’image de fond", () => { Config.Background = null; Changed(); }));
         }
-        if (!Config.IsDesktopIcon) menu.Items.Add(look);
+        menu.Items.Add(look);
         menu.Items.Add(new Separator());
 
         var add = new MenuItem { Header = "Ajouter un widget" };
         foreach (var (type, name) in Widgets.Catalog)
             add.Items.Add(Item(name, () => Host.AddWidget(type, new Point(Left + 40, Top + 40))));
         menu.Items.Add(add);
-        if (!Config.IsDesktopIcon) menu.Items.Add(Item("Dupliquer ce widget", () => Host.Duplicate(Config)));
+        menu.Items.Add(Item("Dupliquer ce widget", () => Host.Duplicate(Config)));
         menu.Items.Add(Item("Verrouiller les widgets", () => Host.SetLocked(!Host.Board.Locked), Host.Board.Locked));
         menu.Items.Add(new Separator());
-        if (Config.IsDesktopIcon) menu.Items.Add(Item("Masquer cette icône", () => Host.HideIcon(this)));
-        else menu.Items.Add(Item("Retirer ce widget", () => Host.RemoveWidget(this)));
+        menu.Items.Add(Item("Retirer ce widget", () => Host.RemoveWidget(this)));
     }
 
     private MenuItem Choices(string header, (string Key, string Label)[] options, string option, string fallback)
@@ -320,17 +352,22 @@ public sealed class WidgetWindow : Window
 
     private void PickColor()
     {
+        if (ChooseColor(Config.CustomColor) is not { } color) return;
+        Config.CustomColor = color;
+        Config.Theme = "Perso";
+        Changed();
+    }
+
+    private static string? ChooseColor(string current)
+    {
         using var dialog = new Forms.ColorDialog { FullOpen = true, AnyColor = true };
         try
         {
-            var current = (Color)ColorConverter.ConvertFromString(Config.CustomColor);
-            dialog.Color = System.Drawing.Color.FromArgb(current.R, current.G, current.B);
+            var color = (Color)ColorConverter.ConvertFromString(current);
+            dialog.Color = System.Drawing.Color.FromArgb(color.R, color.G, color.B);
         }
         catch { }
-        if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
-        Config.CustomColor = $"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}";
-        Config.Theme = "Perso";
-        Changed();
+        return dialog.ShowDialog() == Forms.DialogResult.OK ? $"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}" : null;
     }
 
     // Petite fenêtre pour taper un texte (nom, titre, légende).

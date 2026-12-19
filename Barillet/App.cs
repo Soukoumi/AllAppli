@@ -18,7 +18,6 @@ public sealed partial class App : Application
     private Config config = new();
     private Drum drum = null!;
     private readonly Molette wheel = new();
-    private bool turned;
     private string? lastApp;
 
     [STAThread]
@@ -39,17 +38,14 @@ public sealed partial class App : Application
         };
         drum.Shown = open =>
         {
-            if (open && GetArea() is { } area) (wheel.Area, wheel.PushWidth) = (area, area.Width * 28 / 100);
+            if (open && GetArea() is { } area) wheel.Area = area;
             wheel.Open = open;
         };
         // Le fil de la souris n'attend rien : il dépose, la fenêtre s'en occupe.
         void Later(Action action) => Dispatcher.BeginInvoke(action, DispatcherPriority.Send);
         wheel.Refuse = () => Fenetres.FullScreen() || config.Hidden.Count > 0 && Fenetres.FrontApp() is { } app && config.Hidden.Contains(app, StringComparer.OrdinalIgnoreCase);
-        wheel.Held = (x, y) => Later(() => { turned = false; lastApp = Fenetres.FrontApp(); drum.Come(x, y); });
-        wheel.Turned = step => Later(() => { turned = true; drum.Move(step); });
-        wheel.Pushed = side => Later(() => drum.Switch(side < 0));
-        // Lâchée sans avoir tourné : le rouleau reste ouvert.
-        wheel.Released = () => Later(() => { if (turned) drum.Pick(); });
+        wheel.Clicked = (x, y) => Later(() => { lastApp = Fenetres.FrontApp(); drum.Come(x, y); });
+        wheel.Turned = step => Later(() => drum.Move(step));
         wheel.Pressed = () => Later(drum.Pick);
         wheel.Away = () => Later(() => { if (menu?.IsOpen != true) drum.Leave(); });
         if (!Soi.Capture) wheel.Start();
@@ -69,7 +65,7 @@ public sealed partial class App : Application
     private void ShowAlone()
     {
         var screen = Fenetres.ScreenOf(0, 0).Full;
-        drum.Hint = "Garde la molette appuyée pour m’ouvrir";
+        drum.Hint = "Clique avec la molette pour m’ouvrir";
         drum.Come((screen.Left + screen.Right) / 2, (screen.Top + screen.Bottom) / 2);
     }
 

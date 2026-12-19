@@ -3,26 +3,24 @@ using System.Windows.Threading;
 
 namespace Barillet;
 
-// Reconnaît la molette gardée appuyée. Un clic court et un clic qui se déplace restent à l'appli en dessous.
+// Un clic de molette ouvre le rouleau, un autre choisit. Gardée appuyée ou déplacée, elle reste à l'appli en dessous.
 internal sealed class Molette
 {
     internal const int HoldTime = 200, Still = 8;
     private const nint Ours = 0x42415249;
 
-    internal Action<int, int>? Held;        // Gardée appuyée : on ouvre ici.
+    internal Action<int, int>? Clicked;     // Un clic : on ouvre ici.
     internal Action<int>? Turned;           // Un cran, vers le bas (1) ou vers le haut (-1).
-    internal Action<int>? Pushed;           // La souris pousse vers la gauche (-1) ou la droite (1).
-    internal Action? Released, Pressed, Away;
+    internal Action? Pressed, Away;
     internal Func<bool> Refuse = () => false;
-    internal Action<bool> Replay = SendClick;
+    internal Action Replay = SendPress;
 
     // Écrits par la fenêtre, lus par le fil de la souris.
     internal volatile bool Open;
     internal Zone Area;
-    internal int PushWidth = 90;
 
-    private bool waiting, held, swallowUp;
-    private int startX, startY, origin, rest;
+    private bool waiting, swallowUp;
+    private int startX, startY, rest;
     private HookProc? proc;
     private DispatcherTimer? timer;
 
@@ -38,28 +36,19 @@ internal sealed class Molette
                 timer?.Start();
                 return true;
             case 0x200: // mouvement
-                if (waiting && Math.Abs(x - startX) + Math.Abs(y - startY) > Still)
-                {
-                    // Un logiciel de dessin s'en sert pour se déplacer : on lui rend son appui tout de suite.
-                    waiting = false;
-                    timer?.Stop();
-                    Replay(false);
-                }
-                else if (held && Math.Abs(x - origin) > PushWidth)
-                {
-                    Pushed?.Invoke(Math.Sign(x - origin));
-                    origin = x;
-                }
+                // Un logiciel de dessin s'en sert pour se déplacer : on lui rend son appui tout de suite.
+                if (waiting && Math.Abs(x - startX) + Math.Abs(y - startY) > Still) GiveBack();
                 return false;
             case 0x208: // molette relâchée
                 if (waiting)
                 {
-                    waiting = false;
+                    (waiting, rest) = (false, 0);
                     timer?.Stop();
-                    Replay(true);
+                    // Tout de suite : un deuxième clic très rapide doit déjà choisir.
+                    Open = true;
+                    Clicked?.Invoke(startX, startY);
                     return true;
                 }
-                if (held) { held = false; Released?.Invoke(); return true; }
                 if (!swallowUp) return false;
                 swallowUp = false;
                 return true;
@@ -76,12 +65,14 @@ internal sealed class Molette
         return false;
     }
 
-    internal void Long()
+    // Gardée appuyée : c'est le clic normal de l'appli (ouvrir un lien à part, fermer un onglet).
+    internal void Long() { if (waiting) GiveBack(); }
+
+    private void GiveBack()
     {
+        waiting = false;
         timer?.Stop();
-        if (!waiting) return;
-        (waiting, held, origin, rest) = (false, true, startX, 0);
-        Held?.Invoke(startX, startY);
+        Replay();
     }
 
     internal void Start()
@@ -104,11 +95,7 @@ internal sealed class Molette
         }) { IsBackground = true, Name = "Molette", Priority = ThreadPriority.Highest }.Start();
     }
 
-    private static void SendClick(bool whole)
-    {
-        mouse_event(0x20, 0, 0, 0, Ours);
-        if (whole) mouse_event(0x40, 0, 0, 0, Ours);
-    }
+    private static void SendPress() => mouse_event(0x20, 0, 0, 0, Ours);
 
     private delegate nint HookProc(int code, nint what, nint data);
     [DllImport("user32.dll")] private static extern IntPtr SetWindowsHookEx(int kind, HookProc proc, IntPtr module, uint thread);

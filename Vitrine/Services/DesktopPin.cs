@@ -51,6 +51,13 @@ internal static class DesktopPin
         HwndSource.FromHwnd(handle)?.AddHook(Hook);
     }
 
+    internal static void HideFromAltTab(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        var style = GetWindowLongPtr(handle, GwlExStyle).ToInt64();
+        SetWindowLongPtr(handle, GwlExStyle, new IntPtr((style | WsExToolWindow) & ~WsExAppWindow));
+    }
+
     // Fenêtre qui laisse passer les clics (le quadrillage), juste au-dessus du bureau.
     internal static void ClickThrough(Window window)
     {

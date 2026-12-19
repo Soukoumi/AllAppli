@@ -20,6 +20,8 @@ public sealed class WidgetWindow : Window
     internal Action? Clicked { get; set; }
     // Une appli s'ouvre au double-clic, comme sur le bureau : la déplacer ne la lance jamais.
     internal Action? DoubleClicked { get; set; }
+    // Le grand panneau d'un groupe, fabriqué d'avance pour s'ouvrir tout de suite.
+    internal GroupPanel? Panel { get; set; }
     private long lastPress = long.MinValue / 2;
 
     // Vrai si cet appui est le deuxième d'un double-clic, et alors l'appli s'ouvre.
@@ -97,7 +99,7 @@ public sealed class WidgetWindow : Window
         // Pendant qu'on traîne une appli, celle qu'on survole grossit : c'est là que le groupe se créera.
         // Le quadrillage n'apparaît qu'au premier vrai mouvement, pas à chaque clic.
         LocationChanged += (_, _) => { if (dragging) Host.DragUpdate(this); };
-        Closed += (_, _) => StopTimers();
+        Closed += (_, _) => { StopTimers(); Panel?.Dispose(); };
         BuildFrame();
         Rebuild();
     }

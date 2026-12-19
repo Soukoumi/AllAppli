@@ -503,9 +503,7 @@ internal static class Widgets
             grid.Children.Add(logo);
         }
         window.Clicked = () => OpenGroup(window);
-        // Les logos qu'on ne voit qu'en ouvrant : préparés un par un quand le PC n'a rien d'autre à faire.
-        foreach (var target in apps.Skip(columns * columns))
-            window.Dispatcher.InvokeAsync(() => { if (DesktopIcons.Exists(target)) ImageService.ShellIcon(target, 1); }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        PreparePanel(window);
         var card = Card(size, size, grid, 12 * k);
         card.Cursor = Cursors.Hand;
         var stack = new StackPanel();
@@ -521,6 +519,30 @@ internal static class Widgets
 
     // Ouvre le groupe en grand, par-dessus tout. Un clic ailleurs le referme.
     internal static void OpenGroup(WidgetWindow window)
+    {
+        if (window.Config.Targets.Count == 0) return;
+        window.Panel ??= BuildPanel(window);
+        var size = 150 * Scale(window.Config.Size);
+        window.Panel.Open(new Rect(window.Left + 18, window.Top + 18, size, size));
+    }
+
+    // Refait le panneau d'avance, quand le PC n'a rien d'autre à faire.
+    internal static void PreparePanel(WidgetWindow window)
+    {
+        if (window.Panel is { IsOpen: true } open)
+        {
+            open.Stale = true;
+            return;
+        }
+        window.Panel?.Dispose();
+        window.Panel = null;
+        window.Dispatcher.InvokeAsync(() =>
+        {
+            if (window.Panel is null && window.IsVisible && !Application.Current.Windows.OfType<WidgetWindow>().Any(w => w.IsDragging) && window.Config.Targets.Count > 0) window.Panel = BuildPanel(window);
+        }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
+    private static GroupPanel BuildPanel(WidgetWindow window)
     {
         var config = window.Config;
         SetLook(window);
@@ -538,20 +560,21 @@ internal static class Widgets
             WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ShowInTaskbar = false,
             Topmost = true, SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize, Title = "Vitrine"
         };
+        GroupPanel big = null!;
         foreach (var target in config.Targets)
         {
-            var content = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             var logo = Logo(target, 72 * k);
             logo.HorizontalAlignment = HorizontalAlignment.Center;
-            content.Children.Add(logo);
+            stack.Children.Add(logo);
             var label = Text(NameOf(target), 12, ink, FontWeights.SemiBold);
             label.HorizontalAlignment = HorizontalAlignment.Center;
             label.Margin = new Thickness(6 * k, 10 * k, 6 * k, 0);
-            content.Children.Add(label);
+            stack.Children.Add(label);
             var item = new Border
             {
                 Width = 124 * k, Height = 128 * k, Margin = new Thickness(4 * k), CornerRadius = new CornerRadius(18 * k),
-                Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = NameOf(target), Child = content
+                Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = NameOf(target), Child = stack
             };
             item.MouseEnter += (_, _) => item.Background = hover;
             item.MouseLeave += (_, _) => item.Background = Brushes.Transparent;
@@ -576,7 +599,7 @@ internal static class Widgets
                 item.ReleaseMouseCapture();
                 var screen = popup.PointToScreen(cursor);
                 var dip = PresentationSource.FromVisual(popup)?.CompositionTarget?.TransformFromDevice.Transform(screen) ?? screen;
-                popup.Close();
+                big.CloseNow();
                 ((App)Application.Current).DragOutOfGroup(window, app, dip);
             };
             item.MouseLeftButtonUp += (_, e) =>
@@ -593,7 +616,7 @@ internal static class Widgets
                     window.Rebuild();
                     return;
                 }
-                popup.Close();
+                big.Close();
                 Open(app);
             };
             panel.Children.Add(item);
@@ -608,7 +631,7 @@ internal static class Widgets
         {
             Content = panel, MaxHeight = SystemParameters.WorkArea.Height * 0.65, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false
         });
-        var card = Card(0, 0, root, 26 * k);
+        var card = Card(0, 0, new Grid(), 0);
         card.Width = double.NaN;
         card.Height = double.NaN;
         card.CornerRadius = new CornerRadius(Math.Min(look.Radius, 30));
@@ -619,33 +642,16 @@ internal static class Widgets
             card.BorderThickness = new Thickness(1);
         }
         if (card.Background is { IsFrozen: false } background) background.Opacity = 1;
-        card.MinWidth = 210;
-        // Le panneau grandit depuis le petit groupe, qui reste caché tant qu'il est ouvert.
-        var zoom = new ScaleTransform(0.6, 0.6);
-        card.RenderTransformOrigin = new Point(0.5, 0.5);
-        card.RenderTransform = zoom;
-        card.Opacity = 0;
-        // Le panneau est dessiné une seule fois, puis juste agrandi : l'ouverture reste fluide.
-        card.CacheMode = new BitmapCache(Dpi);
-        popup.Content = card;
-        popup.Closed += (_, _) => window.Opacity = 1;
-        popup.Loaded += (_, _) =>
-        {
-            var area = SystemParameters.WorkArea;
-            popup.Left = Math.Clamp(window.Left + window.ActualWidth / 2 - popup.ActualWidth / 2, area.Left, area.Right - popup.ActualWidth);
-            popup.Top = Math.Clamp(window.Top + window.ActualHeight / 2 - popup.ActualHeight / 2, area.Top, area.Bottom - popup.ActualHeight);
-            popup.Activate();
-            window.Opacity = 0;
-            var duration = TimeSpan.FromMilliseconds(130);
-            var grow = new System.Windows.Media.Animation.DoubleAnimation(1, duration) { EasingFunction = new System.Windows.Media.Animation.CubicEase() };
-            grow.Completed += (_, _) => card.CacheMode = null;
-            zoom.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
-            zoom.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
-            card.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, duration));
-        };
-        popup.Deactivated += (_, _) => { if (popup.IsVisible && Mouse.Captured is null) popup.Close(); };
-        popup.KeyDown += (_, e) => { if (e.Key == Key.Escape) popup.Close(); };
-        popup.Show();
+        var content = new Border { Margin = new Thickness(18), Padding = new Thickness(26 * k), MinWidth = 210, Background = Brushes.Transparent, Child = root };
+        var layers = new Grid();
+        // L'ombre fait partie de l'image gardée : sinon elle serait recalculée à chaque image de l'animation.
+        var back = new Grid();
+        back.Children.Add(card);
+        layers.Children.Add(back);
+        layers.Children.Add(content);
+        popup.Content = layers;
+        big = new GroupPanel(window, popup, back, content, Dpi);
+        return big;
     }
 
     // Met l'appli traînée à la place de celle qui est sous la souris ; les autres se décalent.

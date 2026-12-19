@@ -62,7 +62,7 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
           <svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="v" x2="1" y2="1"><stop stop-color="#ff5f9e"/><stop offset="1" stop-color="#8b7cff"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#v)"/><g fill="#fff"><rect x="7" y="7" width="8" height="8" rx="2.5"/><rect x="17" y="7" width="8" height="8" rx="2.5"/><rect x="7" y="17" width="8" height="8" rx="2.5"/><rect x="17" y="17" width="8" height="8" rx="2.5" opacity=".6"/></g></svg>
           <div><h2>Vitrine</h2><p>Des widgets sur ton bureau</p></div>
         </div>
-        <div><a class="bouton" href="https://github.com/Soukoumi/AllAppli/releases/download/Vitrine-v1.0.0/Vitrine.exe">Télécharger Vitrine</a><span class="taille">Windows 10 et 11, environ 80 Mo</span></div>
+        <div><a class="bouton" data-appli="Vitrine" href="https://github.com/Soukoumi/AllAppli/releases/download/Vitrine-v1.0.0/Vitrine.exe">Télécharger Vitrine</a><span class="taille">Windows 10 et 11, environ 80 Mo</span></div>
       </div>
 
       <div class="bureau" id="bureau">
@@ -86,6 +86,7 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
           <ol>
             <li>Mets <b>Vitrine.exe</b> dans un dossier où il restera.</li>
             <li>Ouvre-le : les widgets arrivent tout de suite, et reviendront à chaque démarrage du PC.</li>
+            <li>Elle se met à jour toute seule au démarrage. Ça se coupe dans son menu, près de l’horloge.</li>
             <li>Si Windows affiche un écran bleu, c’est que l’appli n’est pas signée : « Informations complémentaires », puis « Exécuter quand même ».</li>
           </ol>
         </div>
@@ -120,6 +121,13 @@ ws.forEach(w=>{
 let large=0;addEventListener('resize',()=>{if(bureau.clientWidth!==large){large=bureau.clientWidth;range()}});large=bureau.clientWidth;range();
 function heure(){const n=new Date(),d=n.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});document.getElementById('heure').textContent=n.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});document.getElementById('date').textContent=d[0].toUpperCase()+d.slice(1)}
 heure();setInterval(heure,5000);
+// Chaque bouton pointe vers la dernière version publiée de son appli ; sinon le lien écrit dans la page sert.
+fetch('https://api.github.com/repos/Soukoumi/AllAppli/releases?per_page=100').then(r=>r.ok?r.json():[]).then(l=>{
+  const n=t=>t.split('-v').pop().split('.').map(Number);
+  document.querySelectorAll('[data-appli]').forEach(b=>{
+    const v=l.filter(r=>!r.draft&&!r.prerelease&&r.tag_name.startsWith(b.dataset.appli+'-v')).sort((a,c)=>{const x=n(a.tag_name),y=n(c.tag_name);return y[0]-x[0]||y[1]-x[1]||y[2]-x[2]});
+    for(const r of v){const f=r.assets.find(a=>a.name===b.dataset.appli+'.exe');if(f){b.href=f.browser_download_url;break}}
+  })}).catch(()=>{});
 </script>
 </body>
 </html>

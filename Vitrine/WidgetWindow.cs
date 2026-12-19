@@ -18,6 +18,21 @@ public sealed class WidgetWindow : Window
 
     internal WidgetConfig Config { get; }
     internal Action? Clicked { get; set; }
+    // Une appli s'ouvre au double-clic, comme sur le bureau : la déplacer ne la lance jamais.
+    internal Action? DoubleClicked { get; set; }
+    private long lastPress = long.MinValue / 2;
+
+    // Vrai si cet appui est le deuxième d'un double-clic, et alors l'appli s'ouvre.
+    internal bool SecondPress(long now)
+    {
+        if (DoubleClicked is null) return false;
+        var second = now - lastPress <= System.Windows.Forms.SystemInformation.DoubleClickTime;
+        lastPress = second ? long.MinValue / 2 : now;
+        if (!second) return false;
+        Host.Select(null);
+        DoubleClicked();
+        return true;
+    }
     internal bool Removing { get; set; }
     private bool dragging;
     internal bool IsDragging => dragging;
@@ -122,6 +137,7 @@ public sealed class WidgetWindow : Window
 
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (SecondPress(Environment.TickCount64)) return;
         if (Host.Board.Locked || !DesktopPin.Peeking && DesktopPin.BehindIcons)
         {
             Clicked?.Invoke();
@@ -133,11 +149,12 @@ public sealed class WidgetWindow : Window
         {
             Left = x;
             Top = y;
-            // Un clic sort les coins. Si le clic sert déjà à ouvrir (appli, groupe…), c'est l'appui long, comme sur téléphone.
+            // Un clic sort les coins. Si le clic sert déjà à ouvrir (groupe, diaporama), c'est l'appui long, comme sur téléphone.
             if (!held && Clicked is { } action) action();
             else if (!held) Host.Select(this);
             return;
         }
+        lastPress = long.MinValue / 2; // Un déplacement ne compte pas comme un premier clic.
         // Une appli lâchée sur une autre appli (ou sur un groupe) crée un groupe, comme sur téléphone.
         if (Config.Type == "shortcut" && Config.Target is not null && Host.TryGroup(this)) return;
         Host.Land(this);
@@ -228,6 +245,7 @@ public sealed class WidgetWindow : Window
             corner.MouseLeftButtonDown += (_, e) =>
             {
                 e.Handled = true;
+                if (SecondPress(Environment.TickCount64)) return;
                 StartResize(right, down);
                 corner.CaptureMouse();
             };
@@ -298,6 +316,7 @@ public sealed class WidgetWindow : Window
             if (marginInside) body.Margin = new Thickness(0);
             return;
         }
+        lastPress = long.MinValue / 2;
         SetScale(r.Scale * r.Ratio);
         Rebuild();
         UpdateLayout();

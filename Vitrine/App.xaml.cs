@@ -196,7 +196,7 @@ public partial class App : Application
     {
         if (Store.Capture) return;
         var grouped = Board.Widgets.Where(c => c.Type == "group").SelectMany(c => c.Targets)
-            .Where(DesktopIcons.IsDesktopShortcut).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Where(DesktopIcons.IsDesktopApp).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var entering = grouped.Where(path => !DesktopIcons.IsHidden(path)).ToList();
         if (entering.Count > 0)
         {
@@ -285,7 +285,12 @@ public partial class App : Application
         if (pressed is null)
         {
             pressed = onDesktop && !Board.Locked ? cursor : new Point(double.NaN, double.NaN);
-            if (onDesktop) Icons(); // Déjà prêtes quand l'icône se met à bouger.
+            if (onDesktop)
+            {
+                // Relues à chaque appui : l'icône a pu être déplacée juste avant.
+                iconsRead = DateTime.MinValue;
+                Icons();
+            }
             return;
         }
         if (dropZone is not null || double.IsNaN(pressed.Value.X) || (cursor - pressed.Value).Length < 6) return;
@@ -298,7 +303,8 @@ public partial class App : Application
         pressed = new Point(double.NaN, double.NaN);
         draggedIcon = dragged;
         if (dragged is null) return;
-        dropZone = new IconDropZone(all.Where(i => !DesktopIcons.IsSpecial(i.Key) && IconDropZone.IsApp(i.Key) && i.Key != dragged).ToDictionary(i => i.Key, i => IconDropZone.Cell(i.Value, all.Values)), Dropped, GroupIcons);
+        // Glisser une appli sur la corbeille reste la façon de la jeter : elle n'est pas une cible.
+        dropZone = new IconDropZone(all.Where(i => i.Key != DesktopIcons.RecycleBin && DesktopIcons.IsApp(i.Key) && i.Key != dragged).ToDictionary(i => i.Key, i => IconDropZone.Cell(i.Value, all.Values)), Dropped, GroupIcons);
         dropZone.Show();
     }
 
@@ -524,7 +530,7 @@ public partial class App : Application
             var center = new Point(dropped.Left + dropped.ActualWidth / 2, dropped.Top + dropped.ActualHeight / 2);
             var app = dropped.Config.Target!;
             if (!Groupable(dropped) || Icons().FirstOrDefault(i => i.Value.Contains(center)).Key is not { } icon
-                || !IconDropZone.IsApp(icon) || DesktopIcons.IsSpecial(icon) || icon.Equals(app, StringComparison.OrdinalIgnoreCase)) return false;
+                || !DesktopIcons.IsApp(icon) || icon == DesktopIcons.RecycleBin || icon.Equals(app, StringComparison.OrdinalIgnoreCase)) return false;
             RemoveWidget(dropped);
             GroupIcons(icon, [app]);
             return true;
@@ -566,7 +572,7 @@ public partial class App : Application
         if (!TryGroup(window))
         {
             // Un raccourci du bureau redevient une icône de Windows.
-            if (DesktopIcons.IsSpecial(app) || DesktopIcons.IsDesktopShortcut(app)) RemoveWidget(window);
+            if (DesktopIcons.IsSpecial(app) || DesktopIcons.IsDesktopApp(app)) RemoveWidget(window);
             else SnapToGrid(window);
         }
         Save();
@@ -594,7 +600,7 @@ public partial class App : Application
     private void AddShortcut(string app, double x, double y)
     {
         // Un raccourci du bureau réapparaît tout seul parmi les icônes de Windows.
-        if (DesktopIcons.IsSpecial(app) || DesktopIcons.IsDesktopShortcut(app)) return;
+        if (DesktopIcons.IsSpecial(app) || DesktopIcons.IsDesktopApp(app)) return;
         var config = new WidgetConfig { Type = "shortcut", Target = app, X = x, Y = y };
         Board.Widgets.Add(config);
         Save();

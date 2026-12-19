@@ -12,10 +12,7 @@ namespace Vitrine;
 // C'est elle qui reçoit l'icône lâchée, à la place du « Ouvrir avec » de Windows.
 internal sealed class IconDropZone : Window
 {
-    private static readonly string[] Apps = [".lnk", ".url", ".exe"];
     private readonly Canvas canvas = new();
-
-    internal static bool IsApp(string path) => DesktopIcons.IsSpecial(path) || Apps.Contains(System.IO.Path.GetExtension(path).ToLowerInvariant());
 
     // Toute la case d'une icône, son nom compris : sinon Windows reprend la main sur les bords avec « Ouvrir avec ».
     internal static Rect Cell(Rect icon, IEnumerable<Rect> all)
@@ -56,7 +53,7 @@ internal sealed class IconDropZone : Window
                 e.Handled = true;
                 var files = read(e.Data);
                 // Un document lâché sur une appli, ou l'icône sur elle-même : on laisse faire Windows.
-                if (files.Length == 0 || !files.All(IsApp) || files.Contains(target, StringComparer.OrdinalIgnoreCase))
+                if (files.Length == 0 || !files.All(DesktopIcons.IsApp) || files.Contains(target, StringComparer.OrdinalIgnoreCase))
                 {
                     e.Effects = DragDropEffects.None;
                     canvas.Children.Remove(tile);

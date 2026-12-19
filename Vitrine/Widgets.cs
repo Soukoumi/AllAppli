@@ -110,7 +110,7 @@ internal static class Widgets
         if (config.Get("accent", "") is { Length: > 0 } accent)
             try { theme = theme with { Accent = B(accent), OnAccent = IsLight(C(accent)) ? B("#17131F") : Brushes.White }; } catch (FormatException) { }
         look = new Look(theme, k, radius, FontOf(config.Font), config.Shadow, config.Opacity, background, config);
-        window.Clicked = null;
+        window.Clicked = window.DoubleClicked = null;
         return config.Type switch
         {
             "clock" => Clock(window),
@@ -413,7 +413,7 @@ internal static class Widgets
             window.Clicked = () => ChooseTarget(window);
             return Card(size, size, Dashed(k * 0.7, Plus(k * 0.8, "Ajouter une appli")), 10 * k);
         }
-        window.Clicked = () => Open(target!);
+        window.DoubleClicked = () => Open(target!);
         var name = config.Get("name", "");
         if (name.Length == 0) name = NameOf(target!);
         var icon = ImageService.ShellIcon(target!);

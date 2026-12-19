@@ -32,13 +32,38 @@ internal static class DesktopIcons
 
     internal static string NameOf(string target)
     {
-        if (IsSpecial(target)) return Special.FirstOrDefault(s => s.Target == target).Name ?? target;
+        if (IsSpecial(target)) return Special.FirstOrDefault(s => s.Target == target).Name ?? WindowsName(target);
         return Directory.Exists(target) ? Path.GetFileName(target) : Path.GetFileNameWithoutExtension(target);
     }
 
-    // Un raccourci posé sur le bureau : le seul genre de fichier que Vitrine masque.
-    internal static bool IsDesktopShortcut(string target) => !IsSpecial(target) && OnDesktop(target)
-        && Path.GetExtension(target).ToLowerInvariant() is (".lnk" or ".url");
+    private static readonly string[] Apps =
+        [".lnk", ".url", ".exe", ".appref-ms", ".bat", ".cmd", ".com", ".msi", ".jar", ".scr", ".pif", ".msc", ".cpl", ".vbs", ".ps1", ".website", ".application"];
+
+    // Tout ce qui se lance : raccourcis, jeux, programmes, et les icônes de Windows (Corbeille, Ce PC…).
+    internal static bool IsApp(string path) => IsSpecial(path) || Apps.Contains(Path.GetExtension(path).ToLowerInvariant()) && !Directory.Exists(path);
+
+    // Une appli du bureau : Vitrine la masque quand elle est dans un groupe. Jamais un dossier ni un document.
+    // Les icônes de Windows (Corbeille…) restent aussi sur le bureau : les masquer fait retasser toutes les autres.
+    internal static bool IsDesktopApp(string target) => !IsSpecial(target) && OnDesktop(target) && IsApp(target);
+
+    // Windows appelle ses propres icônes « ::{identifiant} ».
+    private static string KeyOf(string name) => !name.StartsWith("::") ? name
+        : Special.FirstOrDefault(s => name.EndsWith(s.Id, StringComparison.OrdinalIgnoreCase)).Target ?? "shell:" + name;
+
+    private static string WindowsName(string target)
+    {
+        try
+        {
+            SHParseDisplayName(target, IntPtr.Zero, out var pidl, 0, out _);
+            try
+            {
+                SHGetNameFromIDList(pidl, 0, out var name);
+                return name;
+            }
+            finally { Marshal.FreeCoTaskMem(pidl); }
+        }
+        catch { return "Windows"; }
+    }
 
     // « Caché » ne suffit pas : beaucoup de PC affichent les fichiers cachés. Avec « système » en plus, l'icône disparaît vraiment.
     internal static bool SetHidden(string path, bool hidden)
@@ -109,8 +134,7 @@ internal static class DesktopIcons
                     view.GetItemPosition(pidl, out var point);
                     SHGetNameFromIDList(pidl, 0x80028000, out var name);
                     ClientToScreen(list, ref point);
-                    var special = Special.FirstOrDefault(s => name.EndsWith(s.Id, StringComparison.OrdinalIgnoreCase));
-                    result[special.Target ?? name] = new System.Windows.Point(point.X / dpi, point.Y / dpi);
+                    result[KeyOf(name)] = new System.Windows.Point(point.X / dpi, point.Y / dpi);
                 }
                 finally { Marshal.FreeCoTaskMem(pidl); }
             }
@@ -146,7 +170,7 @@ internal static class DesktopIcons
                     items.Add((pidl, "", default));
                     view.GetItemPosition(pidl, out var at);
                     SHGetNameFromIDList(pidl, 0x80028000, out var name);
-                    items[^1] = (pidl, name, at);
+                    items[^1] = (pidl, KeyOf(name), at);
                 }
                 var taken = items.Where(i => !places.ContainsKey(i.Name)).Select(i => i.At).ToList();
                 GetClientRect(list, out var area);
@@ -188,6 +212,7 @@ internal static class DesktopIcons
 
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)] private static extern void SHParseDisplayName(string name, IntPtr context, out IntPtr pidl, uint wanted, out uint found);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd, ref NativePoint point);
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
 

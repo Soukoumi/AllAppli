@@ -60,7 +60,7 @@ internal abstract class Panel2 : Window
         closing = false;
         Refresh();
         Show();
-        if (!Config.Capture) { Activate(); Windows32.SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle); }
+        if (!Config.Capture) { Activate(); Windows32.TakeFocus(new System.Windows.Interop.WindowInteropHelper(this).Handle); }
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         shell.RenderTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(16, 0, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
         BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(110)));

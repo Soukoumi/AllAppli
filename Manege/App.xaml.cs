@@ -17,6 +17,7 @@ public partial class App : Application
     private readonly List<AppEntry> apps = [];
     private readonly Sound sound = new();
     private Config config = new();
+    private WindowsKey startKey = null!;
     private Window window = null!;
     private BarView view = null!;
     private IntPtr handle;
@@ -68,6 +69,8 @@ public partial class App : Application
         WindowsBar.Watch(StayInFront);
         view.RefreshState();
         sound.Set(config.Sound);
+        startKey = new WindowsKey(() => Dispatcher.BeginInvoke(() => Toggle(BarView.Zone.Start), DispatcherPriority.Send));
+        startKey.Set(config.StartKey);
         timer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => Tick(), Dispatcher);
         timer.Start();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
@@ -347,6 +350,7 @@ public partial class App : Application
         else
         {
             m.Items.Add(Item("Le son remplit la barre", () => { config.Sound = !config.Sound; sound.Set(config.Sound); config.Save(); view.Wake(); }, config.Sound));
+            m.Items.Add(Item("La touche Windows ouvre notre menu", () => { config.StartKey = !config.StartKey; startKey.Set(config.StartKey); config.Save(); }, config.StartKey));
             m.Items.Add(Item("Ouvrir au démarrage du PC", () => StartupService.SetEnabled(!StartupService.IsEnabled()), StartupService.IsEnabled()));
             m.Items.Add(Item("Se mettre à jour toute seule", () => { config.AutoUpdate = !config.AutoUpdate; config.Save(); }, config.AutoUpdate));
             m.Items.Add(new Separator());

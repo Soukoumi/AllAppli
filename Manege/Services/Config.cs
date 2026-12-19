@@ -13,6 +13,7 @@ internal sealed class Config
     // Vrai quand c'est Manège qui a demandé à la barre de Windows de se cacher : il devra la remettre.
     public bool WindowsBarChanged { get; set; }
     public bool Sound { get; set; } = true;
+    public bool StartKey { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
 
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Manege");

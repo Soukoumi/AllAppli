@@ -90,6 +90,14 @@ internal static class Windows32
         SetForegroundWindow(hwnd);
     }
 
+    // Windows refuse parfois de donner la main à un programme : un mouvement de souris nul, envoyé par nous, lève ce refus.
+    internal static void TakeFocus(IntPtr hwnd)
+    {
+        if (SetForegroundWindow(hwnd) && GetForegroundWindow() == hwnd) return;
+        mouse_event(1, 0, 0, 0, 0);
+        SetForegroundWindow(hwnd);
+    }
+
     internal static void Minimize(IntPtr hwnd) => ShowWindowAsync(hwnd, 6);
     internal static void Close(IntPtr hwnd) => PostMessage(hwnd, 0x0010, 0, 0);
 
@@ -127,6 +135,7 @@ internal static class Windows32
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int x, int y, uint data, nuint extra);
     [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, nint w, nint l);

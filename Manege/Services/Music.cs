@@ -9,27 +9,14 @@ internal static class Music
 {
     internal static readonly (Color, Color) Default = (Color.FromRgb(0xF2, 0x8C, 0x5A), Color.FromRgb(0xE4, 0x57, 0x6B));
     private static GlobalSystemMediaTransportControlsSessionManager? manager;
-    private static string last = "";
+    private static string known = "";
+    private static BitmapSource? cover;
+    private static long changedAt;
+    private static bool again;
 
-    // Null si le morceau n'a pas changé.
-    internal static async Task<(Color, Color)?> ReadAsync()
-    {
-        try
-        {
-            manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            if (manager.GetCurrentSession() is not { } session) return Changed("") ? Default : null;
-            var song = await session.TryGetMediaPropertiesAsync();
-            // La pochette arrive parfois après le titre : elle compte comme un changement.
-            if (!Changed($"{song.Title}|{song.Artist}|{song.Thumbnail is not null}")) return null;
-            if (song.Thumbnail is null) return Default;
-            if (await CoverAsync(song, 40) is not { } image) return Default;
-            return Pick(image);
-        }
-        catch { return null; }
-    }
+    internal sealed record Song(string Title, string Artist, bool Playing, BitmapSource? Cover, string Source);
 
-    internal sealed record Song(string Title, string Artist, bool Playing, BitmapSource? Cover);
-
+    // Le morceau en cours, ou null si aucun lecteur n'est ouvert.
     internal static async Task<Song?> NowAsync()
     {
         try
@@ -37,10 +24,19 @@ internal static class Music
             manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
             if (manager.GetCurrentSession() is not { } session) return null;
             var song = await session.TryGetMediaPropertiesAsync();
+            if (string.IsNullOrWhiteSpace(song.Title)) return null;
+            // La pochette n'est relue que pour un nouveau morceau, puis une fois de plus :
+            // juste après un changement, le lecteur donne parfois encore celle d'avant.
+            var now = $"{song.Title}|{song.Artist}|{song.Thumbnail is not null}";
+            var fresh = now != known;
+            if (fresh) (known, changedAt, again) = (now, Environment.TickCount64, true);
+            if (fresh || again && Environment.TickCount64 - changedAt > 1800)
+            {
+                if (!fresh) again = false;
+                try { cover = await CoverAsync(song, 128); } catch { cover = null; }
+            }
             var playing = session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-            BitmapSource? cover = null;
-            try { cover = await CoverAsync(song, 128); } catch { }
-            return string.IsNullOrWhiteSpace(song.Title) ? null : new Song(song.Title, song.Artist, playing, cover);
+            return new Song(song.Title, song.Artist, playing, cover, session.SourceAppUserModelId ?? "");
         }
         catch { return null; }
     }
@@ -71,13 +67,6 @@ internal static class Music
         image.EndInit();
         image.Freeze();
         return image;
-    }
-
-    private static bool Changed(string song)
-    {
-        if (song == last) return false;
-        last = song;
-        return true;
     }
 
     internal static (Color, Color) Pick(BitmapSource image)

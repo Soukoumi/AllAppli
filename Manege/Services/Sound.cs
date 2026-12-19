@@ -8,6 +8,8 @@ internal sealed class Sound
 {
     internal const int Bands = 64;
     private const int Size = 1024;
+    // Le plus fort entendu récemment : la barre se remplit pareil, que la musique soit basse ou à fond.
+    private double loudest = -25;
     private readonly float[] ring = new float[Size];
     private int at;
     private volatile float[] levels = new float[Bands];
@@ -121,7 +123,7 @@ internal sealed class Sound
                 {
                     var window = new double[Size];
                     for (var i = 0; i < Size; i++) window[i] = ring[(at + i) % Size];
-                    levels = Analyse(window, rate);
+                    levels = Analyse(window, rate, ref loudest);
                     if (!playing) { playing = true; Started?.Invoke(); }
                 }
                 else if (playing) Silence();
@@ -138,12 +140,12 @@ internal sealed class Sound
         finally { client.Stop(); Marshal.ReleaseComObject(client); }
     }
 
-    internal static float[] Analyse(double[] real, int rate)
+    internal static float[] Analyse(double[] real, int rate, ref double loudest)
     {
         for (var i = 0; i < Size; i++) real[i] *= 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / (Size - 1));
         var imaginary = new double[Size];
         Transform(real, imaginary);
-        var result = new float[Bands];
+        var decibels = new double[Bands];
         for (var b = 0; b < Bands; b++)
         {
             // De 45 Hz à 14 kHz, comme l'oreille : chaque colonne couvre le même intervalle musical.
@@ -158,10 +160,12 @@ internal sealed class Sound
             }
             else for (var k = (int)Math.Ceiling(low); k <= high && k < Size / 2; k++) peak = Math.Max(peak, Magnitude(k));
             // Les aigus sont toujours plus faibles : on les remonte un peu.
-            var decibels = 20 * Math.Log10(peak / (Size / 4.0) + 1e-9) + 16.0 * b / Bands;
-            result[b] = (float)Math.Clamp((decibels + 60) / 56, 0, 1);
+            decibels[b] = 20 * Math.Log10(peak / (Size / 4.0) + 1e-9) + 16.0 * b / Bands;
         }
-        return result;
+        // Monte tout de suite, redescend doucement : un passage calme reste plus bas que le refrain.
+        loudest = Math.Clamp(Math.Max(decibels.Max(), loudest - 0.08), -58, 10);
+        var top = loudest;
+        return Array.ConvertAll(decibels, d => (float)Math.Clamp((d - top + 46) / 46, 0, 1));
         double Magnitude(int k) => Math.Sqrt(real[k] * real[k] + imaginary[k] * imaginary[k]);
     }
 

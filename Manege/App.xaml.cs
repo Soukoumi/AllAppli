@@ -224,7 +224,7 @@ public partial class App : Application
         }
         if (ticks % 8 == 0 && view.RefreshState() || ticks % 20 == 0) view.Wake();   // L'heure, le Wi-Fi, le volume.
         if (ticks == 16) Library.Load(() => { });
-        if (sound.Playing && config.Sound && ticks % 8 == 0) ReadColors();
+        if (ticks % 4 == 1) ReadSong();
         Hide();
         if (ticks % 4 == 0) StayInFront();
     }
@@ -234,9 +234,30 @@ public partial class App : Application
         if (window.IsVisible && menu is not { IsOpen: true } && Environment.TickCount64 > yieldUntil && !(view.Away && WindowsBar.IsOut)) Windows32.KeepOnTop(handle);
     }
 
-    private async void ReadColors()
+    private bool reading;
+
+    private async void ReadSong()
     {
-        if (await Music.ReadAsync() is { } colors) view.SetColors(colors);
+        if (reading) return;
+        reading = true;
+        view.SetSong(await Music.NowAsync());
+        reading = false;
+    }
+
+    // La pochette ramène le lecteur devant ; les boutons commandent la musique.
+    internal async void Play(int button, Music.Song? song)
+    {
+        if (button == 0)
+        {
+            var player = apps.Find(a => a.Windows.Count > 0 && song is not null && (string.Equals(a.AppId, song.Source, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(Path.GetFileName(a.Exe), song.Source, StringComparison.OrdinalIgnoreCase)));
+            if (player is not null) Windows32.Show(player.Windows[0]);
+            else Toggle(BarView.Zone.Quick);
+            return;
+        }
+        await (button == 1 ? Music.Previous() : button == 2 ? Music.Toggle() : Music.Next());
+        await Task.Delay(250);
+        ReadSong();
     }
 
     // Quand une fenêtre prend toute la place, la barre s'efface ; la souris en bas de l'écran la rappelle.
@@ -255,8 +276,8 @@ public partial class App : Application
         var mouse = Windows32.Cursor();
         var here = mouse.X >= 0 && mouse.X < width;
         var shown = !view.Away;
-        var near = here && mouse.Y >= height - (shown ? (BarView.Low + 14) * scale : 2);
-        if (near || view.Busy || panels.Values.Any(p => p.IsVisible) || menu is { IsOpen: true }) leftAt = now;
+        var near = here && mouse.Y >= height - (shown ? (BarView.Low + 14) * scale : view.Singing ? BarView.EdgeHigh * scale : 2);
+        if (near || view.Busy || panels.Values.Any(p => p.IsVisible) || picker is not null || menu is { IsOpen: true }) leftAt = now;
         var yielding = now < yieldUntil || Windows32.ClassOf(Windows32.Foreground) == "Shell_TrayWnd" && now - yieldUntil < 60000;
         var covered = reserved == 0 && front is { } w && w.Area.Bottom > height - BarView.Low * scale && w.Area.Right > 0 && w.Area.Left < width;
         view.Slide(yielding || covered && now - leftAt > 500);
@@ -283,7 +304,7 @@ public partial class App : Application
         if (!Windows32.Launch(app.Launch) && !Config.Capture) expected = null;
     }
 
-    private void SavePinned()
+    internal void SavePinned()
     {
         config.Pinned = apps.Where(a => a.Pinned).Select(a => a.Launch).ToList();
         config.Save();
@@ -349,6 +370,7 @@ public partial class App : Application
         }
         else
         {
+            m.Items.Add(Item("Choisir les couleurs…", PickColors));
             m.Items.Add(Item("Le son remplit la barre", () => { config.Sound = !config.Sound; sound.Set(config.Sound); config.Save(); view.Wake(); }, config.Sound));
             m.Items.Add(Item("La touche Windows ouvre notre menu", () => { config.StartKey = !config.StartKey; startKey.Set(config.StartKey); config.Save(); }, config.StartKey));
             m.Items.Add(Item("Ouvrir au démarrage du PC", () => StartupService.SetEnabled(!StartupService.IsEnabled()), StartupService.IsEnabled()));
@@ -358,6 +380,20 @@ public partial class App : Application
             m.Items.Add(Item("Quitter et remettre la barre de Windows", Shutdown));
         }
         Open(m);
+    }
+
+    private ColorPicker? picker;
+
+    internal void PickColors()
+    {
+        if (picker is not null) { picker.Activate(); return; }
+        picker = new ColorPicker("Couleurs de la barre",
+        [
+            new("Barre", config.BarColor, c => { config.BarColor = c; view.Recolor(); }, () => view.BarTone),
+            new("Vague", config.WaveColor, c => { config.WaveColor = c; view.Recolor(); }, () => view.Tones.Item1),
+            new("Fin de vague", config.WaveEnd, c => { config.WaveEnd = c; view.Recolor(); }, () => view.Tones.Item2)
+        ], () => { }, () => { picker = null; config.Save(); });
+        picker.ShowAbove(BarView.Low);
     }
 
     // La seule question, une seule fois : ni barre, ni changement dans Windows avant la réponse.

@@ -15,7 +15,7 @@ internal sealed class BarView : FrameworkElement
     private const double StartWide = 58, TrayWide = 30, ClockWide = 152, DepotStep = 34;
     private const int DepotShown = 5;
 
-    internal enum Zone { None, Start, Apps, Depot, Tray, Quick, Clock }
+    internal enum Zone { None, Start, Music, Apps, Depot, Tray, Quick, Clock }
 
     private readonly App owner;
     private readonly List<AppEntry> apps;
@@ -24,9 +24,15 @@ internal sealed class BarView : FrameworkElement
     private readonly float[] heights = new float[Sound.Bands];
     private double turn, speed, zoom, hidden, pull;
     private double? mouse;
+    private double aim;
+    private Music.Song? song;
+    private ImageBrush? cover;
+    private FormattedText? songName, songArtist;
     private Zone over;
     private bool running, dropping, placed;
     private TimeSpan lastFrame;
+    private AppEntry? carried;
+    private long pressedAt;
     private (Zone Zone, int Item, Point Start, double LastX, long LastTime, double Moved)? press;
     private Brush front = null!, behind = null!;
     private Pen crest = null!;
@@ -38,14 +44,18 @@ internal sealed class BarView : FrameworkElement
     private readonly Dictionary<(string, double, Brush, bool), FormattedText> words = [];
 
     internal bool Away { get; private set; }
-    internal bool Sliding => press is { Zone: Zone.Apps, Moved: > 5 };
+    internal bool Sliding => carried is not null || press is { Zone: Zone.Apps, Moved: > 5 };
     internal bool Busy => press is not null || dropping;
     internal int Frames { get; private set; }
     internal double Turn => turn;
 
     private static readonly Brush Back = Frozen(Color.FromRgb(0x20, 0x1C, 0x1F)), Soft = Frozen(Color.FromArgb(0x24, 255, 255, 255)),
-        Sunk = Frozen(Color.FromArgb(0x3C, 0, 0, 0)), Touch = Frozen(Color.FromArgb(1, 0, 0, 0)), White = Frozen(Colors.White), Dim = Frozen(Color.FromArgb(0xC0, 255, 255, 255)), Faint = Frozen(Color.FromArgb(0x50, 255, 255, 255)), TopLine = Frozen(Color.FromArgb(0x30, 255, 255, 255));
-    private static readonly Pen Sign = FrozenPen(Colors.White, 1.7), DropLine = FrozenPen(Colors.White, 1.5);
+        Sunk = Frozen(Color.FromArgb(0x3C, 0, 0, 0)), Touch = Frozen(Color.FromArgb(1, 0, 0, 0)), Snow = Frozen(Colors.White), TopLine = Frozen(Color.FromArgb(0x30, 255, 255, 255));
+    // L'encre : claire d'habitude, foncée sur une barre claire.
+    private static Brush White = Snow, Dim = Frozen(Color.FromArgb(0xC0, 255, 255, 255)), Faint = Frozen(Color.FromArgb(0x50, 255, 255, 255));
+    private static Pen Sign = FrozenPen(Colors.White, 1.7);
+    private Brush? plain;
+    private static readonly Pen DropLine = FrozenPen(Colors.White, 1.5);
     private static readonly Typeface Face = new(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly Typeface Glyphs = new(Panel2.Glyphs, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
@@ -69,7 +79,37 @@ internal sealed class BarView : FrameworkElement
 
     internal (Color, Color) Tones { get; private set; }
 
-    internal void SetColors((Color A, Color B) colors)
+    private (Color, Color) found = Music.Default;
+
+    // Les couleurs trouvées dans la pochette. Celles choisies à la main passent avant.
+    internal void SetColors((Color A, Color B) colors) { found = colors; Recolor(); }
+
+    internal static Color? Read(string? text) { try { return text is null ? null : (Color)ColorConverter.ConvertFromString(text); } catch { return null; } }
+
+    internal Color BarTone => Read(config.BarColor) ?? Middle(Matter.Image);
+
+    private static Color Middle(System.Windows.Media.Imaging.BitmapSource image)
+    {
+        var pixel = new byte[4];
+        image.CopyPixels(new Int32Rect(image.PixelWidth / 2, image.PixelHeight - 3, 1, 1), pixel, 4, 0);
+        return Color.FromRgb(pixel[2], pixel[1], pixel[0]);
+    }
+
+    internal void Recolor()
+    {
+        var bar = Read(config.BarColor);
+        Matter.Choose(bar);
+        strip = null;
+        plain = bar is { } b ? Frozen(b) : null;
+        var ink = bar is { } c && 0.299 * c.R + 0.587 * c.G + 0.114 * c.B > 150 ? Color.FromRgb(0x1C, 0x17, 0x1A) : System.Windows.Media.Colors.White;
+        (White, Dim, Faint, Sign) = (Frozen(ink), Frozen(Color.FromArgb(0xC0, ink.R, ink.G, ink.B)), Frozen(Color.FromArgb(0x50, ink.R, ink.G, ink.B)), FrozenPen(ink, 1.7));
+        (name, songName, songArtist) = (null, null, null);
+        words.Clear();
+        var wave = Read(config.WaveColor);
+        Paint((wave ?? found.Item1, Read(config.WaveEnd) ?? wave ?? found.Item2));
+    }
+
+    private void Paint((Color A, Color B) colors)
     {
         Tones = colors;
         front = Blend(150);
@@ -110,14 +150,17 @@ internal sealed class BarView : FrameworkElement
     private double QuickLeft => ClockLeft - QuickWide;
     private double TrayLeft => QuickLeft - TrayWide;
     private double DepotLeft => TrayLeft - DepotWide - 4;
-    internal double TrackLeft => Bar.Left + StartWide;
+    private double MusicLeft => Bar.Left + StartWide;
+    private double MusicWide => song is null ? 0 : ActualWidth < 1200 ? 190 : 250;
+    internal double TrackLeft => MusicLeft + MusicWide;
     internal double TrackWide => Math.Max(0, DepotLeft - 8 - TrackLeft);
     // La longueur du tour : au moins la barre entière, pour sortir d'un côté avant de revenir de l'autre.
     private double Loop => Math.Max(apps.Count * Step, TrackWide + Step);
 
     internal Zone ZoneAt(double x) =>
         x < Bar.Left || x > Bar.Right ? Zone.None
-        : x < TrackLeft ? Zone.Start
+        : x < MusicLeft ? Zone.Start
+        : x < TrackLeft ? Zone.Music
         : x < DepotLeft - 4 ? Zone.Apps
         : x < TrayLeft - 2 ? Zone.Depot
         : x < QuickLeft ? Zone.Tray
@@ -151,6 +194,45 @@ internal sealed class BarView : FrameworkElement
         for (var i = 0; i < apps.Count; i++) apps[i].X = TrackLeft + Mod(i * Step + turn + Step, Loop) - Step + Step / 2;
     }
 
+    // ——— Ranger : rester appuyé sur une appli, puis la poser ailleurs ———
+
+    private const int HoldTime = 280;
+
+    internal void Take(AppEntry app)
+    {
+        carried = app;
+        (speed, pull) = (0, 0);
+        Cursor = Cursors.SizeAll;
+        Wake();
+    }
+
+    // La place la plus proche de la souris devient celle de l'appli tenue ; les autres se décalent en glissant.
+    internal void Carry(double x)
+    {
+        if (carried is null) return;
+        Place();
+        var from = apps.IndexOf(carried);
+        if (from < 0) { carried = null; return; }
+        var to = from;
+        for (var i = 0; i < apps.Count; i++) if (Math.Abs(apps[i].X - x) < Math.Abs(apps[to].X - x) - 2) to = i;
+        if (to == from) return;
+        var before = apps.ToDictionary(a => a, a => a.X + a.Shift);
+        apps.RemoveAt(from);
+        apps.Insert(to, carried);
+        Place();
+        foreach (var app in apps) app.Shift = Math.Abs(before[app] - app.X) < Step * 2.5 ? before[app] - app.X : 0;
+    }
+
+    internal void Drop(double x)
+    {
+        if (carried is not { } app) return;
+        Place();
+        app.Shift = Math.Clamp(x - app.X, -400, 400);
+        carried = null;
+        Cursor = null;
+        owner.SavePinned();
+    }
+
     // ——— Le mouvement ———
 
     internal void Slide(bool away) { if (away != Away) { Away = away; Wake(); } }
@@ -169,7 +251,7 @@ internal sealed class BarView : FrameworkElement
         Wake();
     }
 
-    internal void Redo() { strip = null; words.Clear(); name = null; Wake(); }
+    internal void Redo() { strip = null; words.Clear(); name = songName = songArtist = null; Wake(); }
 
     internal void Wake()
     {
@@ -186,8 +268,8 @@ internal sealed class BarView : FrameworkElement
         if (lastFrame == default) { lastFrame = now; return; }
         var elapsed = (now - lastFrame).TotalMilliseconds;
         var moving = press is not null || dropping || Math.Abs(speed) > 0.05 || pull != 0 || Math.Abs(hidden - (Away ? 1 : 0)) > 0.002
-            || Math.Abs(zoom - ZoomWanted) > 0.004 || apps.Exists(a => a.Jump > 0);
-        var singing = sound.Playing && config.Sound && hidden < 1 || late.Any(h => h > 0);
+            || Math.Abs(zoom - ZoomWanted) > 0.004 || apps.Exists(a => a.Jump > 0 || a.Shift != 0);
+        var singing = sound.Playing && config.Sound || late.Any(h => h > 0);
         // La musique seule se contente de 30 images par seconde ; un geste a droit à tout.
         if (elapsed < (moving ? 4 : 30)) return;
         lastFrame = now;
@@ -199,7 +281,7 @@ internal sealed class BarView : FrameworkElement
         CompositionTarget.Rendering -= OnFrame;
     }
 
-    private double ZoomWanted => mouse is not null && over == Zone.Apps && !Sliding && Math.Abs(speed) < 6 && hidden < 0.5 ? 1 : 0;
+    private double ZoomWanted => mouse is { } m && over == Zone.Apps && AppAt(m) >= 0 && !Sliding && Math.Abs(speed) < 6 && hidden < 0.5 ? 1 : 0;
 
     internal void Advance(double f)
     {
@@ -222,7 +304,19 @@ internal sealed class BarView : FrameworkElement
         var target = Away ? 1.0 : 0;
         hidden += (target - hidden) * (1 - Math.Pow(0.74, f));
         if (Math.Abs(target - hidden) < 0.002) hidden = target;
-        foreach (var app in apps) app.Jump = Math.Max(0, app.Jump - 0.028 * f);
+        foreach (var app in apps)
+        {
+            app.Jump = Math.Max(0, app.Jump - 0.028 * f);
+            app.Shift *= Math.Pow(0.78, f);
+            if (Math.Abs(app.Shift) < 0.4) app.Shift = 0;
+        }
+        if (carried is null && press is { Zone: Zone.Apps, Item: >= 0, Moved: < 5 } held && held.Item < apps.Count && Environment.TickCount64 - pressedAt > HoldTime) Take(apps[held.Item]);
+        if (carried is not null && mouse is { } hand && apps.Count * Step > TrackWide)
+        {
+            // Au bord d'une barre pleine, elle tourne pour montrer la suite.
+            var side = hand < TrackLeft + 40 ? 1 : hand > TrackLeft + TrackWide - 40 ? -1 : 0;
+            if (side != 0) { turn = Mod(turn + side * 5 * f, Loop); Carry(hand); }
+        }
         var levels = sound.Levels;
         for (var i = 0; i < heights.Length; i++)
         {
@@ -242,23 +336,40 @@ internal sealed class BarView : FrameworkElement
         Place();
         // Une couche invisible jusqu'en bas de l'écran : c'est elle qui fait revenir la barre quand la souris touche le bord.
         dc.DrawRectangle(Touch, null, Away ? new Rect(0, ActualHeight - 2, ActualWidth, 2) : new Rect(0, ActualHeight - Low, ActualWidth, Low));
+        if (Away && Singing) DrawEdge(dc);
         if (hidden >= 1) return;
         var bar = Bar;
         // Collée en bas, d'un bord à l'autre : elle recouvre exactement la barre de Windows.
         var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        strip ??= Matter.Strip((int)Math.Ceiling(bar.Width * dpi), (int)Math.Ceiling(High * dpi), High / SystemParameters.PrimaryScreenHeight);
-        dc.DrawImage(strip, bar);
+        if (plain is null) strip ??= Matter.Strip((int)Math.Ceiling(bar.Width * dpi), (int)Math.Ceiling(High * dpi), High / SystemParameters.PrimaryScreenHeight);
+        if (plain is not null) dc.DrawRectangle(plain, null, bar);
+        else dc.DrawImage(strip, bar);
         DrawSound(dc, bar);
 
-        if (over != Zone.None && over is not (Zone.Apps or Zone.Depot) && mouse is not null)
+        if (over != Zone.None && over is not (Zone.Apps or Zone.Depot or Zone.Music) && mouse is not null)
         {
             var (left, wide) = over switch { Zone.Start => (bar.Left + 4, StartWide - 6), Zone.Tray => (TrayLeft, TrayWide), Zone.Quick => (QuickLeft, QuickWide), _ => (ClockLeft, ClockWide) };
             dc.DrawRoundedRectangle(Soft, null, new Rect(left, bar.Top + 4, wide, High - 8), 10, 10);
         }
         DrawStart(dc, bar);
+        DrawSong(dc, bar);
         DrawDepot(dc, bar);
         DrawRight(dc, bar);
         DrawApps(dc, bar);
+    }
+
+    internal const double EdgeHigh = 9;
+    internal bool Singing => !Array.TrueForAll(late, h => h == 0);
+
+    // La barre s'est effacée devant une fenêtre : la musique reste visible, en fin liseré au bord de l'écran.
+    private void DrawEdge(DrawingContext dc)
+    {
+        var edge = new Rect(0, ActualHeight - EdgeHigh, ActualWidth, EdgeHigh);
+        dc.PushOpacity(hidden);
+        dc.DrawGeometry(behind, null, Wave(late, edge, 1.12, true));
+        dc.DrawGeometry(front, null, Wave(heights, edge, 1, true));
+        dc.DrawGeometry(null, crest, Wave(heights, edge, 1, false));
+        dc.Pop();
     }
 
     private void DrawSound(DrawingContext dc, Rect bar)
@@ -312,6 +423,62 @@ internal sealed class BarView : FrameworkElement
         dc.Pop();
     }
 
+    // ——— Le morceau : pochette, titre, artiste, et les boutons quand la souris passe dessus ———
+
+    internal void SetSong(Music.Song? now)
+    {
+        if (now == song) return;
+        var left = TrackLeft;
+        if (now?.Cover != song?.Cover || now is null != song is null)
+        {
+            cover = now?.Cover is { } image ? new ImageBrush(image) { Stretch = Stretch.UniformToFill } : null;
+            cover?.Freeze();
+            SetColors(now?.Cover is { } art ? Music.Pick(art) : Music.Default);
+        }
+        song = now;
+        (songName, songArtist) = (null, null);
+        // La place du morceau se prend sur le vide : les applis ne bougent pas.
+        if (placed) turn -= TrackLeft - left;
+        Wake();
+    }
+
+    private Rect CoverSpot(Rect bar) => new(MusicLeft + 2, bar.Top + 6, High - 12, High - 12);
+
+    // 0 la pochette, 1 à 3 les boutons.
+    private int MusicAt(double x)
+    {
+        var i = (int)Math.Floor((x - MusicLeft - High) / 38);
+        return x < MusicLeft + High - 6 ? 0 : i is >= 0 and < 3 ? i + 1 : -1;
+    }
+
+    private void DrawSong(DrawingContext dc, Rect bar)
+    {
+        if (song is null) return;
+        var spot = CoverSpot(bar);
+        dc.DrawRoundedRectangle((Brush?)cover ?? Sunk, null, spot, 5, 5);
+        if (cover is null) Put("\uE8D6", 16, spot.Left + spot.Width / 2);
+        if (mouse is { } m && over == Zone.Music)
+        {
+            var at = MusicAt(m);
+            for (var i = 1; i <= 3; i++)
+            {
+                var x = MusicLeft + High + (i - 1) * 38 + 19;
+                if (at == i) dc.DrawRoundedRectangle(Soft, null, new Rect(x - 17, bar.Top + 7, 34, High - 14), 8, 8);
+                Put(i == 1 ? "\uE892" : i == 3 ? "\uE893" : song.Playing ? "\uE769" : "\uE768", 16, x);
+            }
+            return;
+        }
+        songName ??= Line(song.Title, 13.5, song.Playing ? White : Dim);
+        songArtist ??= Line(song.Artist, 12, Dim);
+        var top = bar.Top + (High - songName.Height - (song.Artist.Length > 0 ? songArtist.Height : 0)) / 2;
+        dc.DrawText(songName, new Point(spot.Right + 10, top));
+        if (song.Artist.Length > 0) dc.DrawText(songArtist, new Point(spot.Right + 10, top + songName.Height));
+
+        void Put(string glyph, double size, double x) { var t = Text(glyph, size, White, Glyphs); dc.DrawText(t, new Point(x - t.Width / 2, bar.Top + (High - t.Height) / 2)); }
+        FormattedText Line(string text, double size, Brush brush) => new(text.Length == 0 ? " " : text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip)
+            { MaxTextWidth = MusicWide - High - 20, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
+    }
+
     private void DrawDepot(DrawingContext dc, Rect bar)
     {
         // Un creux dans la barre : on y pose des choses.
@@ -334,7 +501,7 @@ internal sealed class BarView : FrameworkElement
             else dc.DrawRoundedRectangle(Soft, null, spot, 5, 5);
         }
         if (count <= DepotShown) return;
-        var more = Text($"+{count - DepotShown}", 11, White);
+        var more = Text($"+{count - DepotShown}", 11, Snow);
         var tag = new Rect(box.Right - more.Width - 9, box.Top - 2, more.Width + 8, 15);
         dc.DrawRoundedRectangle(Back, null, tag, 7, 7);
         dc.DrawText(more, new Point(tag.Left + 4, tag.Top));
@@ -368,24 +535,28 @@ internal sealed class BarView : FrameworkElement
     {
         var (left, right) = (TrackLeft, TrackLeft + TrackWide);
         dc.PushClip(new RectangleGeometry(new Rect(left - 4, 0, TrackWide + 8, ActualHeight)));
-        var at = mouse ?? left;
-        var near = mouse is null ? -1 : AppAt(at);
+        // Dans le vide ou en dehors, on garde le dernier endroit visé : les applis reviennent tranquillement à leur place.
+        if (mouse is { } m && over == Zone.Apps && AppAt(m) >= 0) aim = m;
+        var at = aim;
+        var near = mouse is null || ZoomWanted == 0 ? -1 : AppAt(at);
         // Les plus loin d'abord : celle sous la souris passe devant ses voisines.
-        foreach (var app in zoom > 0 ? apps.OrderByDescending(a => Math.Abs(a.X - at)) : apps.AsEnumerable())
+        var order = zoom > 0 ? apps.OrderByDescending(a => Math.Abs(a.X - at)) : apps.AsEnumerable();
+        foreach (var app in carried is null ? order : order.Where(a => a != carried).Append(carried))
         {
-            var edge = Math.Clamp(Math.Min((app.X + Step / 2 - left) / 40, (right - app.X + Step / 2) / 40), 0, 1);
+            var held = app == carried;
+            var edge = held ? 1 : Math.Clamp(Math.Min((app.X + Step / 2 - left) / 40, (right - app.X + Step / 2) / 40), 0, 1);
             if (edge <= 0) continue;
             var d = app.X - at;
-            var size = Icon * (1 + 0.62 * Math.Exp(-d * d / 3000) * zoom);
-            var x = app.X + Math.Tanh(d / 50) * 17 * zoom;
-            var bottom = bar.Bottom - 8;
+            var size = held ? Icon * 1.25 : Icon * (1 + 0.62 * Math.Exp(-d * d / 3000) * zoom);
+            var x = held ? Math.Clamp(mouse ?? app.X, left + Step / 2, right - Step / 2) : app.X + app.Shift + Math.Tanh(d / 50) * 17 * zoom;
+            var bottom = bar.Bottom - (held ? 13 : 8);
             var jump = Math.Abs(Math.Sin(app.Jump * 9)) * app.Jump * 12;
             if (edge < 1) dc.PushOpacity(edge);
-            if (app.Active) dc.DrawRectangle(app.Light.Glow, null, new Rect(x - 23, bar.Top + 1, 46, High - 1));
+            if (app.Active && !held) dc.DrawRectangle(app.Light.Glow, null, new Rect(x - 23, bar.Top + 1, 46, High - 1));
             var spot = new Rect(x - size / 2, bottom - size - jump, size, size);
             if (app.Icon is { } icon) dc.DrawImage(icon, Fit(icon, spot));
             else dc.DrawRoundedRectangle(Dim, null, spot, 8, 8);
-            if (app.Windows.Count > 0)
+            if (app.Windows.Count > 0 && !held)
             {
                 var wide = app.Active ? 46.0 : 16;
                 dc.DrawRoundedRectangle(app.Light.Full, null, new Rect(x - wide / 2, bar.Bottom - 3, wide, 3), 1.5, 1.5);
@@ -396,7 +567,7 @@ internal sealed class BarView : FrameworkElement
         if (near < 0 || zoom < 0.4) return;
         if (name is null || nameText != apps[near].Name)
         {
-            name = new FormattedText(nameText = apps[near].Name, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, 13, White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            name = new FormattedText(nameText = apps[near].Name, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, 13, Snow, VisualTreeHelper.GetDpi(this).PixelsPerDip);
             name.MaxTextWidth = 260;
             name.MaxLineCount = 1;
             name.Trimming = TextTrimming.CharacterEllipsis;
@@ -433,6 +604,7 @@ internal sealed class BarView : FrameworkElement
         ToolTip = over switch
         {
             Zone.Start => "Démarrer",
+            Zone.Music when song is { } s => s.Artist.Length > 0 ? $"{s.Title}, {s.Artist}" : s.Title,
             Zone.Tray => "Applis en arrière-plan",
             Zone.Quick => "Réglages rapides (la molette change le volume)",
             Zone.Clock => DateTime.Now.ToString("dddd d MMMM yyyy", CultureInfo.CurrentCulture),
@@ -451,7 +623,8 @@ internal sealed class BarView : FrameworkElement
             var dx = p.X - now.LastX;
             var time = Stopwatch.GetTimestamp();
             var moved = now.Moved + Math.Abs(dx);
-            if (now.Zone == Zone.Apps)
+            if (carried is not null) Carry(p.X);
+            else if (now.Zone == Zone.Apps)
             {
                 turn += dx;
                 var ms = Math.Max(4, Stopwatch.GetElapsedTime(now.LastTime, time).TotalMilliseconds);
@@ -475,8 +648,9 @@ internal sealed class BarView : FrameworkElement
     {
         var p = e.GetPosition(this);
         var zone = ZoneAt(p.X);
-        press = (zone, zone == Zone.Depot ? DepotAt(p.X) : zone == Zone.Apps ? AppAt(p.X) : -1, p, p.X, Stopwatch.GetTimestamp(), 0);
+        press = (zone, zone == Zone.Depot ? DepotAt(p.X) : zone == Zone.Apps ? AppAt(p.X) : zone == Zone.Music ? MusicAt(p.X) : -1, p, p.X, Stopwatch.GetTimestamp(), 0);
         (speed, pull) = (0, 0);
+        pressedAt = Environment.TickCount64;
         CaptureMouse();
         Wake();
     }
@@ -485,9 +659,12 @@ internal sealed class BarView : FrameworkElement
     {
         if (press is not { } now) return;
         press = null;
-        ReleaseMouseCapture();
         var p = e.GetPosition(this);
-        if (now.Moved >= 5 && now.Zone == Zone.Apps)
+        var arranged = carried is not null;
+        Drop(p.X);
+        ReleaseMouseCapture();
+        if (arranged) speed = 0;
+        else if (now.Moved >= 5 && now.Zone == Zone.Apps)
         {
             // Tenue immobile avant de lâcher : la barre reste où on l'a mise.
             if (Stopwatch.GetElapsedTime(now.LastTime).TotalMilliseconds > 90) speed = 0;
@@ -502,13 +679,14 @@ internal sealed class BarView : FrameworkElement
         Wake();
     }
 
-    protected override void OnLostMouseCapture(MouseEventArgs e) { press = null; Wake(); }
+    protected override void OnLostMouseCapture(MouseEventArgs e) { press = null; if (carried is { } app) Drop(app.X); Wake(); }
 
     private void Click(Zone zone, int item)
     {
         switch (zone)
         {
             case Zone.Start or Zone.Quick or Zone.Clock or Zone.Tray: owner.Toggle(zone); break;
+            case Zone.Music when item >= 0: owner.Play(item, song); break;
             case Zone.Depot when item >= 0: Windows32.Launch(config.Depot[item]); break;
             case Zone.Apps when item >= 0 && item < apps.Count: owner.Activate(apps[item]); break;
         }

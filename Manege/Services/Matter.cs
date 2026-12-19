@@ -9,6 +9,7 @@ internal static class Matter
 {
     private const int Wide = 160, Tall = 90;
     private static readonly string Wallpaper = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Themes\TranscodedWallpaper");
+    private static Color? chosen;
     private static DateTime seen = DateTime.MaxValue;
 
     internal static BitmapSource Image { get; private set; } = Make(null);
@@ -16,6 +17,7 @@ internal static class Matter
     // Vrai si le fond d'écran a changé.
     internal static bool Refresh()
     {
+        if (chosen is not null) return false;
         try
         {
             var time = File.GetLastWriteTimeUtc(Wallpaper);
@@ -32,6 +34,16 @@ internal static class Matter
         }
         catch { Image = Make(null); }
         return true;
+    }
+
+    // La couleur choisie pour la barre teinte aussi les panneaux, en sombre.
+    internal static void Choose(Color? color)
+    {
+        if (color == chosen) return;
+        chosen = color;
+        seen = DateTime.MaxValue;
+        if (color is not { } c) { Refresh(); return; }
+        Image = Make(BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new[] { c.B, c.G, c.R, (byte)255 }, 4));
     }
 
     internal static BitmapSource Make(BitmapSource? source)

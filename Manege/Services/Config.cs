@@ -12,6 +12,10 @@ internal sealed class Config
     public bool? Replace { get; set; }
     // Vrai quand c'est Manège qui a demandé à la barre de Windows de se cacher : il devra la remettre.
     public bool WindowsBarChanged { get; set; }
+    // Couleurs choisies à la main ; null : celles du fond d'écran et de la pochette.
+    public string? BarColor { get; set; }
+    public string? WaveColor { get; set; }
+    public string? WaveEnd { get; set; }
     public bool Sound { get; set; } = true;
     public bool StartKey { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;

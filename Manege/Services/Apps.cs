@@ -17,6 +17,7 @@ internal sealed class AppEntry
     internal bool Active { get; set; }
     internal double Jump { get; set; }
     internal double X { get; set; }
+    internal double Shift { get; set; }   // Le chemin qui reste à faire pour rejoindre sa place.
 
     // La couleur principale du logo : la lumière sous l'appli quand elle est ouverte.
     private (Brush Full, Brush Glow)? light;

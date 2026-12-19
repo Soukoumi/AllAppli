@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Manege</AssemblyName>
+    <RootNamespace>Manege</RootNamespace>
+    <Version>1.0.0</Version>
+    <!-- Manège reste ouvert toute la journée : on préfère peu de mémoire à la vitesse de calcul. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <Product>Manège</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Description>Une barre des tâches qui tourne, avec le son dedans.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,378 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Manege.Services;
+
+namespace Manege;
+
+public partial class App : Application
+{
+    private static Mutex? singleInstance;
+    private static readonly uint TaskbarCreated = RegisterWindowMessage("TaskbarCreated");
+    private readonly List<AppEntry> apps = [];
+    private readonly Sound sound = new();
+    private Config config = new();
+    private Window window = null!;
+    private BarView view = null!;
+    private IntPtr handle;
+    private DispatcherTimer timer = null!;
+    private int ticks, reserved;
+    private bool updating, sessionEnding;
+    private long yieldUntil, leftAt;
+    private ContextMenu? menu;
+    private AppEntry? expected;
+
+    internal BarView View => view;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        singleInstance = new Mutex(true, "Manege-Barre-Soukoumi", out var isNew);
+        var updated = e.Args.Contains(UpdateService.Argument);
+        // Après une mise à jour, l'ancienne version finit de se fermer.
+        if (!isNew && updated)
+            try { isNew = singleInstance.WaitOne(TimeSpan.FromSeconds(20)); } catch (AbandonedMutexException) { isNew = true; }
+        if (!isNew && !Config.Capture) { Shutdown(); return; }
+        // Sans la carte graphique, Manège prend beaucoup moins de mémoire.
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+
+        config = Config.Load();
+        var firstTime = config.Pinned is null;
+        config.Pinned ??= Apps.PinnedInWindows();
+        foreach (var path in config.Pinned) if (Apps.FromPath(path) is { } app) apps.Add(app);
+        // Un fichier supprimé quitte le dépôt, mais pas celui d'une clé USB débranchée.
+        config.Depot.RemoveAll(f => !Path.Exists(f) && Directory.Exists(Path.GetPathRoot(f)));
+        Apps.Refresh(apps);
+        BuildWindow();
+        if (firstTime) { config.Save(); StartupService.SetEnabled(true); }
+        if (config.Replace == true) TakePlace();
+        Put();
+        window.Show();
+        sound.Set(config.Sound);
+        timer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => Tick(), Dispatcher);
+        timer.Start();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+
+        if (Config.Capture) return;
+        if (config.Replace is null) Ask();
+        UpdateService.CleanUp();
+        if (config.AutoUpdate && !updated) CheckForUpdate();
+    }
+
+    private void BuildWindow()
+    {
+        view = new BarView(this, apps, config, sound);
+        window = new Window
+        {
+            Title = "Manège",
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = null,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            Topmost = true,
+            Content = view
+        };
+        window.SourceInitialized += (_, _) =>
+        {
+            handle = new WindowInteropHelper(window).Handle;
+            Windows32.MakeBar(handle);
+            HwndSource.FromHwnd(handle).AddHook(OnMessage);
+        };
+        new WindowInteropHelper(window).EnsureHandle();
+    }
+
+    private async void CheckForUpdate()
+    {
+        if (!await UpdateService.RunAsync()) return;
+        // La nouvelle version reprend la place tout de suite : pas la peine de faire bouger la barre de Windows.
+        updating = true;
+        Shutdown();
+    }
+
+    // ——— La place de la barre ———
+
+    private static double Scale(Visual v) => VisualTreeHelper.GetDpi(v).DpiScaleX;
+
+    private void TakePlace()
+    {
+        reserved = 0;
+        if (config.WindowsBarChanged || !WindowsBar.IsAutoHidden)
+        {
+            // D'abord la place s'agrandit, puis elle revient pareille : les icônes du bureau ne bougent pas.
+            var height = WindowsBar.Height;
+            config.WindowsBarChanged = true;
+            config.Save();
+            WindowsBar.SetAutoHide(true);
+            if (height > 0)
+            {
+                reserved = height;
+                var scale = Scale(window);
+                WindowsBar.Reserve(handle, (int)Math.Round(SystemParameters.PrimaryScreenWidth * scale), (int)Math.Round(SystemParameters.PrimaryScreenHeight * scale), height);
+            }
+        }
+        // Sinon, la barre de Windows se cachait déjà : Manège fera pareil, sans rien changer.
+    }
+
+    private void GiveBack()
+    {
+        if (reserved > 0) WindowsBar.Release(handle);
+        reserved = 0;
+        if (!config.WindowsBarChanged) return;
+        WindowsBar.SetAutoHide(false);
+        config.WindowsBarChanged = false;
+        config.Save();
+    }
+
+    private void Put()
+    {
+        window.Left = 0;
+        window.Width = SystemParameters.PrimaryScreenWidth;
+        window.Height = BarView.Low + BarView.Head;
+        // Tant qu'on n'a pas dit oui, Manège se pose juste au-dessus de la barre de Windows.
+        var bottom = SystemParameters.PrimaryScreenHeight;
+        if (config.Replace != true) bottom -= WindowsBar.Height / Scale(window);
+        window.Top = bottom - window.Height;
+        if (Config.Capture) window.Top = -5000;
+    }
+
+    private void OnDisplayChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() =>
+    {
+        if (reserved > 0) { WindowsBar.Release(handle); TakePlace(); }
+        Put();
+        view.Wake();
+    });
+
+    private IntPtr OnMessage(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
+    {
+        if (message == 0x0021) { handled = true; return 3; } // Cliquer ne prend pas la main à la fenêtre ouverte.
+        // L'explorateur Windows vient de redémarrer : il a oublié notre place.
+        if ((uint)message == TaskbarCreated && config.Replace == true) { reserved = 0; TakePlace(); Put(); }
+        return IntPtr.Zero;
+    }
+
+    // Laisse passer la vraie barre, pour ses petites icônes.
+    internal void ShowWindowsBar()
+    {
+        if (config.Replace == true) { yieldUntil = Environment.TickCount64 + 1500; view.Slide(true); }
+        WindowsBar.WindowsKey(WindowsBar.B);
+    }
+
+    private void Tick()
+    {
+        ticks++;
+        if (ticks % 2 == 0 && !view.Sliding)
+        {
+            var before = apps.Count;
+            if (Apps.Refresh(apps)) view.Wake();
+            if (expected is { Windows.Count: > 0 } || apps.Count > before)
+            {
+                if (apps.Find(a => a.Active) is { } app) view.Reveal(app);
+                expected = null;
+            }
+        }
+        if (ticks % 20 == 0) view.InvalidateVisual();   // L'heure.
+        if (sound.Playing && config.Sound && ticks % 8 == 0) ReadColors();
+        Hide();
+        if (ticks % 4 == 0 && window.IsVisible && menu is not { IsOpen: true } && Environment.TickCount64 > yieldUntil && !view.Away) Windows32.KeepOnTop(handle);
+    }
+
+    private async void ReadColors()
+    {
+        if (await CoverColors.ReadAsync() is { } colors) view.SetColors(colors);
+    }
+
+    // Quand une fenêtre prend toute la place, la barre s'efface ; la souris en bas de l'écran la rappelle.
+    private void Hide()
+    {
+        if (Config.Capture) return;
+        var scale = Scale(window);
+        var (width, height) = (SystemParameters.PrimaryScreenWidth * scale, SystemParameters.PrimaryScreenHeight * scale);
+        var front = Windows32.Front();
+        var full = front is { } f && !f.Maximized && f.Area.Left <= 0 && f.Area.Top <= 0 && f.Area.Right >= width - 1 && f.Area.Bottom >= height - 1;
+        // Jeu ou vidéo en plein écran : plus rien du tout, même au bord.
+        if (full && !view.Busy && window.IsVisible) window.Hide();
+        else if (!full && !window.IsVisible) window.Show();
+        if (config.Replace != true) { view.Slide(false); return; }
+
+        var now = Environment.TickCount64;
+        var mouse = Windows32.Cursor();
+        var here = mouse.X >= 0 && mouse.X < width;
+        var shown = !view.Away;
+        var near = here && mouse.Y >= height - (shown ? (BarView.Low + 14) * scale : 2);
+        if (near || view.Busy || menu is { IsOpen: true }) leftAt = now;
+        var yielding = now < yieldUntil || Windows32.ClassOf(Windows32.Foreground) == "Shell_TrayWnd" && now - yieldUntil < 60000;
+        var covered = reserved == 0 && front is { } w && w.Area.Bottom > height - BarView.Low * scale && w.Area.Right > 0 && w.Area.Left < width;
+        view.Slide(yielding || covered && now - leftAt > 500);
+    }
+
+    // ——— Les applis ———
+
+    internal void Activate(AppEntry app)
+    {
+        app.Windows.RemoveAll(h => !IsWindow(h));
+        if (app.Windows.Count == 0) { Open(app); return; }
+        var front = Windows32.Foreground;
+        var at = app.Windows.IndexOf(front);
+        if (at >= 0 && app.Windows.Count == 1) Windows32.Minimize(front);
+        // Plusieurs fenêtres : chaque clic passe à la suivante.
+        else Windows32.Show(app.Windows[at < 0 ? 0 : app.Windows.Count - 1]);
+    }
+
+    internal void Open(AppEntry app)
+    {
+        app.Jump = 1;
+        expected = app;
+        view.Wake();
+        if (!Windows32.Launch(app.Launch) && !Config.Capture) expected = null;
+    }
+
+    private void SavePinned()
+    {
+        config.Pinned = apps.Where(a => a.Pinned).Select(a => a.Launch).ToList();
+        config.Save();
+        view.Wake();
+    }
+
+    internal void Move(AppEntry app, int by)
+    {
+        var i = apps.IndexOf(app);
+        var to = (i + by + apps.Count) % apps.Count;
+        apps.RemoveAt(i);
+        apps.Insert(to, app);
+        SavePinned();
+    }
+
+    // ——— Les menus ———
+
+    private static MenuItem Item(string text, Action action, bool? check = null)
+    {
+        var item = new MenuItem { Header = new TextBlock { Text = text, MaxWidth = 320, TextTrimming = TextTrimming.CharacterEllipsis }, IsChecked = check == true };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private void Open(ContextMenu m)
+    {
+        menu = m;
+        m.PlacementTarget = view;
+        m.Placement = PlacementMode.MousePoint;
+        // Sans ça, le menu resterait ouvert quand on clique ailleurs.
+        Windows32.SetForegroundWindow(handle);
+        m.IsOpen = true;
+    }
+
+    internal void DepotMenu(int item)
+    {
+        var m = new ContextMenu();
+        if (item >= 0)
+        {
+            var file = config.Depot[item];
+            m.Items.Add(Item("Ouvrir", () => Windows32.Launch(file)));
+            m.Items.Add(Item("Retirer du dépôt", () => { config.Depot.Remove(file); config.Save(); view.Wake(); }));
+            m.Items.Add(new Separator());
+        }
+        foreach (var file in config.Depot.Skip(5).ToList()) m.Items.Add(Item(Path.GetFileName(file), () => Windows32.Launch(file)));
+        if (config.Depot.Count > 0) m.Items.Add(Item("Vider le dépôt (les fichiers restent dans leur dossier)", () => { config.Depot.Clear(); config.Save(); view.Wake(); }));
+        else m.Items.Add(new MenuItem { Header = "Glisse un fichier sur la barre pour le garder ici", IsEnabled = false });
+        Open(m);
+    }
+
+    internal void Menu(AppEntry? app)
+    {
+        var m = new ContextMenu();
+        if (app is not null)
+        {
+            foreach (var hwnd in app.Windows) m.Items.Add(Item(Windows32.TitleOf(hwnd), () => Windows32.Show(hwnd)));
+            if (app.Windows.Count > 0) m.Items.Add(new Separator());
+            m.Items.Add(Item(app.Windows.Count > 0 ? "Ouvrir une autre fenêtre" : "Ouvrir", () => Open(app)));
+            m.Items.Add(Item("Garder dans la barre", () => { app.Pinned = !app.Pinned; SavePinned(); }, app.Pinned));
+            m.Items.Add(Item("Déplacer à gauche", () => Move(app, -1)));
+            m.Items.Add(Item("Déplacer à droite", () => Move(app, 1)));
+            if (app.Windows.Count > 0) m.Items.Add(Item(app.Windows.Count > 1 ? "Fermer toutes ses fenêtres" : "Fermer", () => app.Windows.ToList().ForEach(Windows32.Close)));
+        }
+        else
+        {
+            m.Items.Add(Item("Le son remplit la barre", () => { config.Sound = !config.Sound; sound.Set(config.Sound); config.Save(); view.Wake(); }, config.Sound));
+            m.Items.Add(Item("À la place de la barre de Windows", () => SetReplace(config.Replace != true), config.Replace == true));
+            m.Items.Add(Item("Ouvrir au démarrage du PC", () => StartupService.SetEnabled(!StartupService.IsEnabled()), StartupService.IsEnabled()));
+            m.Items.Add(Item("Se mettre à jour toute seule", () => { config.AutoUpdate = !config.AutoUpdate; config.Save(); }, config.AutoUpdate));
+            m.Items.Add(new Separator());
+            m.Items.Add(Item("Gestionnaire des tâches", () => Windows32.Launch("taskmgr.exe")));
+            m.Items.Add(Item("Quitter Manège", Shutdown));
+        }
+        Open(m);
+    }
+
+    private void SetReplace(bool replace)
+    {
+        config.Replace = replace;
+        config.Save();
+        if (replace) TakePlace(); else GiveBack();
+        Put();
+        view.Wake();
+    }
+
+    // La seule question, une seule fois : rien ne change dans Windows avant la réponse.
+    private void Ask()
+    {
+        var box = new Window
+        {
+            Title = "Manège", Width = 440, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen, Background = new SolidColorBrush(Color.FromRgb(0x14, 0x18, 0x29)),
+            Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"), FontSize = 14
+        };
+        var text = new StackPanel { Margin = new Thickness(26, 22, 26, 24) };
+        text.Children.Add(new TextBlock { Text = "Manège remplace la barre des tâches ?", FontSize = 20, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        text.Children.Add(new TextBlock
+        {
+            Text = "La barre de Windows se cachera toute seule. Elle revient comme avant dès que tu quittes Manège, par un clic droit sur la barre.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 20), Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xCF, 0xEA)), LineHeight = 21
+        });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+        buttons.Children.Add(Button("Prendre la place", Color.FromRgb(0x8B, 0x7C, 0xFF), Color.FromRgb(0x14, 0x10, 0x2E), true));
+        buttons.Children.Add(Button("Garder les deux", Color.FromRgb(0x2A, 0x31, 0x4E), Colors.White, false));
+        text.Children.Add(buttons);
+        box.Content = text;
+        // Fermer la fenêtre sans répondre ne change rien : la question reviendra au prochain lancement.
+        box.Show();
+
+        Border Button(string label, Color back, Color front, bool answer)
+        {
+            var b = new Border
+            {
+                Background = new SolidColorBrush(back), CornerRadius = new CornerRadius(10), Padding = new Thickness(18, 10, 18, 11), Margin = new Thickness(0, 0, 10, 0), Cursor = Cursors.Hand,
+                Child = new TextBlock { Text = label, Foreground = new SolidColorBrush(front), FontWeight = FontWeights.SemiBold }
+            };
+            b.MouseLeftButtonUp += (_, _) => { box.Close(); SetReplace(answer); };
+            return b;
+        }
+    }
+
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        // Au prochain démarrage du PC, Manège reprend sa place : on laisse tout en l'état, sauf s'il ne se relance pas.
+        sessionEnding = StartupService.IsEnabled();
+        base.OnSessionEnding(e);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        if (window is not null)
+        {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+            if (updating || sessionEnding) { if (reserved > 0) WindowsBar.Release(handle); }
+            else GiveBack();
+        }
+        base.OnExit(e);
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+}

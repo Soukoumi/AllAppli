@@ -22,4 +22,8 @@
   <ItemGroup>
     <PackageReference Include="System.Management" Version="9.0.0" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Jeter un fichier, comme dans Benne. -->
+    <Compile Include="..\Commun\Jeter.cs" Link="Services\Jeter.cs" />
+  </ItemGroup>
 </Project>

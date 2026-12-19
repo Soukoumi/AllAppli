@@ -12,10 +12,10 @@ namespace Manege;
 internal sealed class BarView : FrameworkElement
 {
     internal const double High = 48, Low = 48, Head = 66, Icon = 32, Step = 48;
-    private const double StartWide = 58, TrayWide = 30, ClockWide = 152, DepotStep = 34;
+    private const double StartWide = 58, GamesWide = 44, BinWide = 44, TrayWide = 30, ClockWide = 152, DepotStep = 34;
     private const int DepotShown = 5;
 
-    internal enum Zone { None, Start, Music, Apps, Depot, Tray, Quick, Clock }
+    internal enum Zone { None, Start, Games, Bin, Music, Apps, Depot, Tray, Quick, Clock }
 
     private readonly App owner;
     private readonly List<AppEntry> apps;
@@ -55,6 +55,9 @@ internal sealed class BarView : FrameworkElement
     private static Brush White = Snow, Dim = Frozen(Color.FromArgb(0xC0, 255, 255, 255)), Faint = Frozen(Color.FromArgb(0x50, 255, 255, 255));
     private static Pen Sign = FrozenPen(Colors.White, 1.7);
     private Brush? plain;
+    private static readonly Brush Alert = Solid("#E0301E");
+    private static readonly Typeface Bold = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+    private static Brush Solid(string tone) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(tone)); b.Freeze(); return b; }
     private static readonly Pen DropLine = FrozenPen(Colors.White, 1.5);
     private static readonly Typeface Face = new(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly Typeface Glyphs = new(Panel2.Glyphs, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
@@ -135,7 +138,7 @@ internal sealed class BarView : FrameworkElement
             var step = (int)Math.Round(p.Percent / 10.0);
             fresh.Add(((char)(p.Charging ? step == 10 ? 0xEA93 : step == 9 ? 0xE83E : 0xE85A + step : step == 10 ? 0xE83F : 0xE850 + step)).ToString());
         }
-        var changed = !fresh.SequenceEqual(state);
+        var changed = !fresh.SequenceEqual(state) | Voisine.Jaquette.Look() | Voisine.Benne.Look();
         state = [.. fresh];
         if (Matter.Refresh()) { strip = null; changed = true; }
         return changed;
@@ -150,7 +153,8 @@ internal sealed class BarView : FrameworkElement
     private double QuickLeft => ClockLeft - QuickWide;
     private double TrayLeft => QuickLeft - TrayWide;
     private double DepotLeft => TrayLeft - DepotWide - 4;
-    private double MusicLeft => Bar.Left + StartWide;
+    private double BinLeft => Bar.Left + StartWide + (Voisine.Jaquette.Here ? GamesWide : 0);
+    private double MusicLeft => BinLeft + (Voisine.Benne.Here ? BinWide : 0);
     private double MusicWide => song is null ? 0 : ActualWidth < 1200 ? 190 : 250;
     internal double TrackLeft => MusicLeft + MusicWide;
     internal double TrackWide => Math.Max(0, DepotLeft - 8 - TrackLeft);
@@ -159,7 +163,9 @@ internal sealed class BarView : FrameworkElement
 
     internal Zone ZoneAt(double x) =>
         x < Bar.Left || x > Bar.Right ? Zone.None
-        : x < MusicLeft ? Zone.Start
+        : x < Bar.Left + StartWide ? Zone.Start
+        : x < BinLeft ? Zone.Games
+        : x < MusicLeft ? Zone.Bin
         : x < TrackLeft ? Zone.Music
         : x < DepotLeft - 4 ? Zone.Apps
         : x < TrayLeft - 2 ? Zone.Depot
@@ -269,7 +275,7 @@ internal sealed class BarView : FrameworkElement
         var elapsed = (now - lastFrame).TotalMilliseconds;
         var moving = press is not null || dropping || Math.Abs(speed) > 0.05 || pull != 0 || Math.Abs(hidden - (Away ? 1 : 0)) > 0.002
             || Math.Abs(zoom - ZoomWanted) > 0.004 || apps.Exists(a => a.Jump > 0 || a.Shift != 0);
-        var singing = sound.Playing && config.Sound || late.Any(h => h > 0);
+        var singing = sound.Playing || late.Any(h => h > 0);
         // La musique seule se contente de 30 images par seconde ; un geste a droit à tout.
         if (elapsed < (moving ? 4 : 30)) return;
         lastFrame = now;
@@ -320,7 +326,7 @@ internal sealed class BarView : FrameworkElement
         var levels = sound.Levels;
         for (var i = 0; i < heights.Length; i++)
         {
-            var wanted = config.Sound ? levels[i] : 0;
+            var wanted = levels[i];
             heights[i] += (wanted - heights[i]) * (1 - MathF.Pow(wanted > heights[i] ? 0.5f : 0.86f, (float)f));
             if (wanted == 0 && heights[i] < 0.005f) heights[i] = 0;
             late[i] += (heights[i] - late[i]) * (1 - MathF.Pow(0.9f, (float)f));
@@ -348,7 +354,7 @@ internal sealed class BarView : FrameworkElement
 
         if (over != Zone.None && over is not (Zone.Apps or Zone.Depot or Zone.Music) && mouse is not null)
         {
-            var (left, wide) = over switch { Zone.Start => (bar.Left + 4, StartWide - 6), Zone.Tray => (TrayLeft, TrayWide), Zone.Quick => (QuickLeft, QuickWide), _ => (ClockLeft, ClockWide) };
+            var (left, wide) = over switch { Zone.Start => (bar.Left + 4, StartWide - 6), Zone.Games => (bar.Left + StartWide, GamesWide - 2), Zone.Bin => (BinLeft, BinWide - 2), Zone.Tray => (TrayLeft, TrayWide), Zone.Quick => (QuickLeft, QuickWide), _ => (ClockLeft, ClockWide) };
             dc.DrawRoundedRectangle(Soft, null, new Rect(left, bar.Top + 4, wide, High - 8), 10, 10);
         }
         DrawStart(dc, bar);
@@ -416,10 +422,30 @@ internal sealed class BarView : FrameworkElement
     private static readonly Geometry Tent = Frozen("M 12,1.5 L 12,4 M 2,10.5 C 5,8.5 9.5,7 12,4 C 14.5,7 19,8.5 22,10.5 Z M 2,10.5 Q 4.5,14 7,10.5 Q 9.5,14 12,10.5 Q 14.5,14 17,10.5 Q 19.5,14 22,10.5 M 5.5,13.5 L 5.5,20.5 M 12,13.5 L 12,20.5 M 18.5,13.5 L 18.5,20.5 M 3,20.5 L 21,20.5");
     private static Geometry Frozen(string path) { var g = Geometry.Parse(path); g.Freeze(); return g; }
 
+    // Les bandes penchées de Jaquette.
+    private static readonly Geometry Games = Frozen("M 3.5,2.5 L 6.5,2.5 L 3.5,20.5 L 0.5,20.5 Z M 9,2.5 L 18,2.5 L 15,20.5 L 6,20.5 Z M 20.5,2.5 L 23.5,2.5 L 20.5,20.5 L 17.5,20.5 Z");
+
+    // La poubelle de Benne. Son couvercle se lève quand on apporte un fichier.
+    private static readonly Geometry Bin = Frozen("M 4,10 L 20,10 L 18.4,21.5 L 5.6,21.5 Z"), Lid = Frozen("F1 M 2,5.5 L 9,5.5 L 9,2.8 L 15,2.8 L 15,5.5 L 22,5.5 L 22,8.3 L 2,8.3 Z");
+
     private void DrawStart(DrawingContext dc, Rect bar)
     {
         dc.PushTransform(new TranslateTransform(bar.Left + StartWide / 2 - 12, bar.Top + High / 2 - 11.5));
         dc.DrawGeometry(null, Sign, Tent);
+        dc.Pop();
+        if (Voisine.Jaquette.Here)
+        {
+            dc.PushTransform(new TranslateTransform(bar.Left + StartWide + GamesWide / 2 - 12, bar.Top + High / 2 - 11.5));
+            dc.DrawGeometry(White, null, Games);
+            dc.Pop();
+        }
+        if (!Voisine.Benne.Here) return;
+        if (binning) dc.DrawRoundedRectangle(Soft, DropLine, new Rect(BinLeft, bar.Top + 4, BinWide - 2, High - 8), 10, 10);
+        dc.PushTransform(new TranslateTransform(BinLeft + BinWide / 2 - 13, bar.Top + High / 2 - 12.5));
+        dc.DrawGeometry(White, null, Bin);
+        if (binning) dc.PushTransform(new RotateTransform(-24, 2, 8.3));
+        dc.DrawGeometry(White, null, Lid);
+        if (binning) dc.Pop();
         dc.Pop();
     }
 
@@ -561,6 +587,15 @@ internal sealed class BarView : FrameworkElement
                 var wide = app.Active ? 46.0 : 16;
                 dc.DrawRoundedRectangle(app.Light.Full, null, new Rect(x - wide / 2, bar.Bottom - 3, wide, 3), 1.5, 1.5);
             }
+            if (app.Unread > 0)
+            {
+                var count = Text(app.Unread > 99 ? "99+" : app.Unread.ToString(), 11, Brushes.White, Bold);
+                var wide = Math.Max(17, count.Width + 8);
+                var badge = new Rect(Math.Min(spot.Right + 5, x + Step / 2 + 10 * zoom) - wide, spot.Top - 5, wide, 17);
+                dc.DrawRoundedRectangle(Alert, null, badge, 8.5, 8.5);
+                dc.DrawText(count, new Point(badge.Left + (wide - count.Width) / 2, badge.Top + (17 - count.Height) / 2));
+            }
+            else if (app.Calls) dc.DrawEllipse(Alert, null, new Point(spot.Right - 1, spot.Top + 1), 5, 5);
             if (edge < 1) dc.Pop();
         }
         dc.Pop();
@@ -604,6 +639,8 @@ internal sealed class BarView : FrameworkElement
         ToolTip = over switch
         {
             Zone.Start => "Démarrer",
+            Zone.Games => "Tes jeux",
+            Zone.Bin => "Ta poubelle",
             Zone.Music when song is { } s => s.Artist.Length > 0 ? $"{s.Title}, {s.Artist}" : s.Title,
             Zone.Tray => "Applis en arrière-plan",
             Zone.Quick => "Réglages rapides (la molette change le volume)",
@@ -686,6 +723,8 @@ internal sealed class BarView : FrameworkElement
         switch (zone)
         {
             case Zone.Start or Zone.Quick or Zone.Clock or Zone.Tray: owner.Toggle(zone); break;
+            case Zone.Games: Voisine.Jaquette.Open(); break;
+            case Zone.Bin: Voisine.Benne.Open(); break;
             case Zone.Music when item >= 0: owner.Play(item, song); break;
             case Zone.Depot when item >= 0: Windows32.Launch(config.Depot[item]); break;
             case Zone.Apps when item >= 0 && item < apps.Count: owner.Activate(apps[item]); break;
@@ -718,27 +757,42 @@ internal sealed class BarView : FrameworkElement
     // ——— Le dépôt ———
 
     private static bool HasFiles(DragEventArgs e) => e.Data.GetDataPresent(DataFormats.FileDrop);
-    private bool fromDepot;
+    private bool fromDepot, binning;
 
     protected override void OnDragOver(DragEventArgs e)
     {
         e.Handled = true;
         // « Lien » : on garde l'adresse du fichier, il ne bouge pas de son dossier.
         e.Effects = fromDepot || !HasFiles(e) ? DragDropEffects.None : (e.AllowedEffects & DragDropEffects.Link) != 0 ? DragDropEffects.Link : e.AllowedEffects & DragDropEffects.Copy;
-        var on = e.Effects != DragDropEffects.None;
-        if (on == dropping) return;
-        dropping = on;
+        var bin = e.Effects != DragDropEffects.None && ZoneAt(e.GetPosition(this).X) == Zone.Bin;
+        var on = e.Effects != DragDropEffects.None && !bin;
+        if (on == dropping && bin == binning) return;
+        (dropping, binning) = (on, bin);
         Wake();
     }
 
-    protected override void OnDragLeave(DragEventArgs e) { dropping = false; Wake(); }
+    protected override void OnDragLeave(DragEventArgs e) { (dropping, binning) = (false, false); Wake(); }
 
     protected override void OnDrop(DragEventArgs e)
     {
         e.Handled = true;
-        dropping = false;
-        if (!fromDepot && e.Data.GetData(DataFormats.FileDrop) is string[] files) Deposit(files);
+        (dropping, binning) = (false, false);
+        if (!fromDepot && e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            // Lâché sur la poubelle : il part dans la corbeille de Windows, d'où il peut revenir.
+            if (ZoneAt(e.GetPosition(this).X) == Zone.Bin) Throw(files);
+            else Deposit(files);
+        }
         Wake();
+    }
+
+    internal static Thread Throw(string[] files)
+    {
+        // À part : jeter un gros dossier ne fige pas la barre.
+        var work = new Thread(() => Commun.Jeter.ToBin(files)) { IsBackground = true };
+        work.SetApartmentState(ApartmentState.STA);
+        work.Start();
+        return work;
     }
 
     internal void Deposit(IEnumerable<string> files)

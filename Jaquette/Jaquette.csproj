@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Jaquette</AssemblyName>
+    <RootNamespace>Jaquette</RootNamespace>
+    <Version>1.0.0</Version>
+    <!-- Jaquette reste ouverte toute la journée : on préfère peu de mémoire à la vitesse de calcul. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <Product>Jaquette</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>jaquette.ico</ApplicationIcon>
+    <Description>Tous tes jeux installés, en grandes bandes.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Le code partagé entre les applis. -->
+    <Compile Include="..\Commun\*.cs" LinkBase="Commun" />
+  </ItemGroup>
+</Project>

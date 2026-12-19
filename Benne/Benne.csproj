@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Benne</AssemblyName>
+    <RootNamespace>Benne</RootNamespace>
+    <Version>1.0.0</Version>
+    <!-- Benne reste ouverte toute la journée : on préfère peu de mémoire à la vitesse de calcul. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <Product>Benne</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>benne.ico</ApplicationIcon>
+    <Description>Ta poubelle : tes fichiers jetés, les applis de ton écran et le cache.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Le code partagé entre les applis. -->
+    <Compile Include="..\Commun\*.cs" LinkBase="Commun" />
+  </ItemGroup>
+</Project>

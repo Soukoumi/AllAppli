@@ -83,11 +83,13 @@ public partial class App : Application
             _ = CaptureAsync();
             return;
         }
+        Adopt();
         foreach (var config in Board.Widgets.ToList())
             if (rearrange || resized.Contains(config)) OpenSnapped(config);
             else Open(config);
         Save(); // Masque les raccourcis déjà rangés dans un groupe.
         if (Board.HiddenByVitrine.Count > 0) DesktopIcons.Refresh();
+        FollowDesktop();
         CreateTray();
         try { ShellMenu.Register(); } catch { }
         ShellMenu.Listen(AddFromDesktop);
@@ -194,6 +196,41 @@ public partial class App : Application
     }
 
     // ---------- Icônes du bureau ----------
+
+    private readonly System.Windows.Threading.DispatcherTimer settle = new() { Interval = TimeSpan.FromMilliseconds(700) };
+    private List<FileSystemWatcher> watchers = [];
+    private Dictionary<WidgetConfig, string> present = [];
+
+    // Les groupes suivent le bureau : une appli enlevée en sort, une appli revenue reprend sa place.
+    private void FollowDesktop()
+    {
+        present = Present();
+        // Une mise à jour efface puis recrée son raccourci : on attend que ça se calme.
+        settle.Tick += (_, _) =>
+        {
+            if (windows.Any(w => w.IsDragging)) return;
+            settle.Stop();
+            Adopt();
+            Save();
+            var now = Present();
+            foreach (var window in windows.Where(w => now.TryGetValue(w.Config, out var after) && present.TryGetValue(w.Config, out var before) && after != before).ToList()) window.Rebuild();
+            present = now;
+        };
+        watchers = DesktopIcons.Watch(() => Dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); }));
+    }
+
+    private Dictionary<WidgetConfig, string> Present() => Board.Widgets.Where(c => c.Type is "group" or "shortcut")
+        .ToDictionary(c => c, c => string.Join('|', (c.Target is { } one ? c.Targets.Append(one) : c.Targets).Where(t => !DesktopIcons.Gone(t))));
+
+    private void Adopt()
+    {
+        foreach (var config in Board.Widgets)
+        {
+            for (var i = 0; i < config.Targets.Count; i++)
+                if (DesktopIcons.Moved(config.Targets[i]) is { } place && !config.Targets.Contains(place, StringComparer.OrdinalIgnoreCase)) config.Targets[i] = place;
+            if (config.Target is { } target && DesktopIcons.Moved(target) is { } other) config.Target = other;
+        }
+    }
 
     private readonly System.Windows.Threading.DispatcherTimer iconDrag = new() { Interval = TimeSpan.FromMilliseconds(30) };
     private Point lastUp;
@@ -708,8 +745,8 @@ public partial class App : Application
         foreach (var (type, name) in Widgets.Catalog)
             add.DropDownItems.Add(name, null, (_, _) => AddWidget(type, null));
         menu.Items.Add(add);
-        menu.Items.Add(new Forms.ToolStripMenuItem("Verrouiller les widgets", null, (_, _) => SetLocked(!Board.Locked)) { Checked = Board.Locked });
-        menu.Items.Add(new Forms.ToolStripMenuItem("Derrière les icônes du bureau", null, (_, _) =>
+        menu.Items.Add(new Forms.ToolStripMenuItem(Board.Locked ? "Déverrouiller les widgets" : "Verrouiller les widgets", null, (_, _) => SetLocked(!Board.Locked)));
+        if (Board.BehindIcons) menu.Items.Add(new Forms.ToolStripMenuItem("Derrière les icônes du bureau", null, (_, _) =>
         {
             Board.BehindIcons = !Board.BehindIcons;
             DesktopPin.BehindIcons = Board.BehindIcons;
@@ -722,7 +759,6 @@ public partial class App : Application
         {
             try { StartupService.SetEnabled(!StartupService.IsEnabled()); } catch { }
         }) { Checked = startup });
-        menu.Items.Add(new Forms.ToolStripMenuItem("Se mettre à jour tout seul", null, (_, _) => { Board.AutoUpdate = !Board.AutoUpdate; Save(); }) { Checked = Board.AutoUpdate });
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Quitter Vitrine", null, (_, _) => { quitting = true; Shutdown(); });
     }

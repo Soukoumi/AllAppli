@@ -76,9 +76,9 @@ public partial class App : Application
         window.Show();
         WindowsBar.Watch(StayInFront);
         view.RefreshState();
-        sound.Set(config.Sound);
+        sound.Set(true);
         startKey = new WindowsKey(() => Dispatcher.BeginInvoke(() => Toggle(BarView.Zone.Start), DispatcherPriority.Send));
-        startKey.Set(config.StartKey);
+        startKey.Set(true);
         timer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => Tick(), Dispatcher);
         timer.Start();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
@@ -103,6 +103,7 @@ public partial class App : Application
         {
             handle = new WindowInteropHelper(window).Handle;
             Windows32.MakeBar(handle);
+            Notifs.Listen(handle);
             HwndSource.FromHwnd(handle).AddHook(OnMessage);
         };
         new WindowInteropHelper(window).EnsureHandle();
@@ -168,6 +169,20 @@ public partial class App : Application
 
     private IntPtr OnMessage(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
     {
+        if ((uint)message == Notifs.Shell)
+        {
+            if ((int)w == Notifs.Flash && apps.Find(a => a.Windows.Contains(l)) is { } app)
+            {
+                if (app.IsDiscord)
+                {
+                    if (!app.Flashes.IsNew(Environment.TickCount64)) return IntPtr.Zero;
+                    app.Flashed = Environment.TickCount64;
+                    if (!app.Active) Count(app);
+                }
+                else if (!app.Active && !app.Calls) { app.Calls = true; view.Wake(); }
+            }
+            return IntPtr.Zero;
+        }
         if (message == 0x0021) { handled = true; return 3; } // Cliquer ne prend pas la main à la fenêtre ouverte.
         // L'explorateur Windows vient de redémarrer : il a oublié notre place.
         if ((uint)message == TaskbarCreated && config.Replace == true) { reserved = 0; TakePlace(); Put(); WindowsBar.Watch(StayInFront); }
@@ -233,6 +248,7 @@ public partial class App : Application
         if (ticks % 8 == 0 && view.RefreshState() || ticks % 20 == 0) view.Wake();   // L'heure, le Wi-Fi, le volume.
         if (ticks == 16) Library.Load(() => { });
         if (ticks % 4 == 1) ReadSong();
+        if (ticks % 12 == 3) ReadNotifs();
         Hide();
         if (ticks % 4 == 0) StayInFront();
     }
@@ -240,6 +256,29 @@ public partial class App : Application
     private void StayInFront()
     {
         if (window.IsVisible && menu is not { IsOpen: true } && Environment.TickCount64 > yieldUntil && !(view.Away && WindowsBar.IsOut)) Windows32.KeepOnTop(handle);
+    }
+
+    private async void ReadNotifs()
+    {
+        foreach (var (id, name) in await Notifs.Fresh()) Notify(id, name);
+        // Lu ailleurs, sur le téléphone par exemple : Discord enlève sa pastille, on enlève le numéro.
+        if (apps.Find(a => a.IsDiscord && a.Unread > 0) is not { } app || await Pastille.On("Discord") is not { } on) return;
+        if (on) app.Badged = true;
+        else if (app.Badged) { (app.Unread, app.Badged) = (0, false); view.Wake(); }
+    }
+
+    private void Count(AppEntry app)
+    {
+        if (app.Unread++ == 0) app.Badged = false;
+        view.Wake();
+    }
+
+    internal void Notify(string id, string name)
+    {
+        if (Notifs.AppOf(apps, id, name) is not { Active: false } app) return;
+        // Déjà comptée par son clignotement.
+        if (Environment.TickCount64 - app.Flashed < 10000) return;
+        Count(app);
     }
 
     private bool reading;
@@ -319,15 +358,6 @@ public partial class App : Application
         view.Wake();
     }
 
-    internal void Move(AppEntry app, int by)
-    {
-        var i = apps.IndexOf(app);
-        var to = (i + by + apps.Count) % apps.Count;
-        apps.RemoveAt(i);
-        apps.Insert(to, app);
-        SavePinned();
-    }
-
     // ——— Les menus ———
 
     private static MenuItem Item(string text, Action action, bool? check = null)
@@ -371,18 +401,13 @@ public partial class App : Application
             foreach (var hwnd in app.Windows) m.Items.Add(Item(Windows32.TitleOf(hwnd), () => Windows32.Show(hwnd)));
             if (app.Windows.Count > 0) m.Items.Add(new Separator());
             m.Items.Add(Item(app.Windows.Count > 0 ? "Ouvrir une autre fenêtre" : "Ouvrir", () => Open(app)));
-            m.Items.Add(Item("Garder dans la barre", () => { app.Pinned = !app.Pinned; SavePinned(); }, app.Pinned));
-            m.Items.Add(Item("Déplacer à gauche", () => Move(app, -1)));
-            m.Items.Add(Item("Déplacer à droite", () => Move(app, 1)));
+            m.Items.Add(Item(app.Pinned ? "Enlever de la barre" : "Garder dans la barre", () => { app.Pinned = !app.Pinned; SavePinned(); }));
             if (app.Windows.Count > 0) m.Items.Add(Item(app.Windows.Count > 1 ? "Fermer toutes ses fenêtres" : "Fermer", () => app.Windows.ToList().ForEach(Windows32.Close)));
         }
         else
         {
             m.Items.Add(Item("Choisir les couleurs…", PickColors));
-            m.Items.Add(Item("Le son remplit la barre", () => { config.Sound = !config.Sound; sound.Set(config.Sound); config.Save(); view.Wake(); }, config.Sound));
-            m.Items.Add(Item("La touche Windows ouvre notre menu", () => { config.StartKey = !config.StartKey; startKey.Set(config.StartKey); config.Save(); }, config.StartKey));
             m.Items.Add(Item("Ouvrir au démarrage du PC", () => StartupService.SetEnabled(!StartupService.IsEnabled()), StartupService.IsEnabled()));
-            m.Items.Add(Item("Se mettre à jour toute seule", () => { config.AutoUpdate = !config.AutoUpdate; config.Save(); }, config.AutoUpdate));
             m.Items.Add(new Separator());
             m.Items.Add(Item("Gestionnaire des tâches", () => Windows32.Launch("taskmgr.exe")));
             m.Items.Add(Item("Quitter et remettre la barre de Windows", Shutdown));

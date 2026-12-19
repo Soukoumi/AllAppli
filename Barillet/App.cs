@@ -103,7 +103,6 @@ public sealed partial class App : Application
         foreach (var hidden in config.Hidden.ToList()) m.Items.Add(Soi.Item($"Pas dans {hidden}", () => { config.Hidden.Remove(hidden); Soi.Save(config); }, true));
         if (m.Items.Count > 0) m.Items.Add(new Separator());
         m.Items.Add(Soi.Item("Ouvrir au démarrage du PC", () => StartupService.SetEnabled(!StartupService.IsEnabled()), StartupService.IsEnabled()));
-        m.Items.Add(Soi.Item("Se mettre à jour tout seul", () => { config.AutoUpdate = !config.AutoUpdate; Soi.Save(config); }, config.AutoUpdate));
         m.Items.Add(new Separator());
         m.Items.Add(Soi.Item("Quitter Barillet", Shutdown));
         m.IsOpen = true;

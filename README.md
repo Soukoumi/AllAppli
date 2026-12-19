@@ -8,5 +8,7 @@
 - **Manège** : une barre des tâches qui tourne (applis qui glissent en boucle, le son qui remplit la barre, un dépôt pour garder des fichiers sous la main).
 - **Poche** : tout ce que tu copies est gardé dans une petite bosse au bord de l'écran.
 - **Barillet** : tes fenêtres ouvertes (et tes copies) sur un rouleau qui tourne avec la molette.
+- **Jaquette** : tous tes jeux installés, quel que soit leur lanceur, sur des bandes qu'on fait défiler.
+- **Benne** : une poubelle où les fichiers tombent et s'empilent, qui range aussi les applis oubliées du bureau et vide le cache.
 
-`Commun` contient le code partagé entre Poche et Barillet.
+`Commun` contient le code partagé entre plusieurs applis.

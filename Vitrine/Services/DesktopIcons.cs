@@ -30,6 +30,31 @@ internal static class DesktopIcons
     internal static bool Exists(string? target) =>
         !string.IsNullOrWhiteSpace(target) && (IsSpecial(target) || File.Exists(target) || Directory.Exists(target));
 
+    // Un raccourci qui a quitté le bureau, jeté ou mis de côté par Benne. Il garde sa place dans le groupe, au cas où il revient.
+    internal static bool Gone(string target) => !IsSpecial(target) && OnDesktop(target) && !Exists(target);
+
+    // Le même raccourci, passé d'un bureau à l'autre : celui de tous les comptes, ou celui de la personne.
+    internal static string? Moved(string target) => !Gone(target) ? null
+        : Folders.Select(f => Path.Combine(f, Path.GetFileName(target))).FirstOrDefault(File.Exists);
+
+    // Prévient quand un fichier arrive sur le bureau ou en part.
+    internal static List<FileSystemWatcher> Watch(Action changed)
+    {
+        var all = new List<FileSystemWatcher>();
+        foreach (var folder in Folders.Where(Directory.Exists))
+            try
+            {
+                var watcher = new FileSystemWatcher(folder) { NotifyFilter = NotifyFilters.FileName };
+                watcher.Created += (_, _) => changed();
+                watcher.Deleted += (_, _) => changed();
+                watcher.Renamed += (_, _) => changed();
+                watcher.EnableRaisingEvents = true;
+                all.Add(watcher);
+            }
+            catch { }
+        return all;
+    }
+
     internal static string NameOf(string target)
     {
         if (IsSpecial(target)) return Special.FirstOrDefault(s => s.Target == target).Name ?? WindowsName(target);

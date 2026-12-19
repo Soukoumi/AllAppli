@@ -23,6 +23,14 @@ internal sealed class GridOverlay : Window
         yield return end;
     }
 
+    // Pareil pour les lignes couchées.
+    internal static IEnumerable<double> Rows()
+    {
+        var end = SystemParameters.WorkArea.Bottom - Inset;
+        for (var y = Origin.Y; y < end; y += Cell) yield return y;
+        yield return end;
+    }
+
     internal GridOverlay()
     {
         var area = SystemParameters.WorkArea;

@@ -215,7 +215,7 @@ public sealed class WidgetWindow : Window
         return held;
     }
 
-    // ---------- Agrandir par les coins ----------
+    // ---------- Agrandir par les coins et par les bords ----------
 
     private FrameworkElement body = null!;
     private readonly Grid frame = new() { Margin = new Thickness(18), Visibility = Visibility.Collapsed };
@@ -223,7 +223,11 @@ public sealed class WidgetWindow : Window
     internal bool Selected
     {
         get => frame.Visibility == Visibility.Visible;
-        set => frame.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        set
+        {
+            frame.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var side in sides) side.Visibility = Widgets.CanStretch(Config) ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void BuildFrame()
@@ -233,6 +237,27 @@ public sealed class WidgetWindow : Window
             Stroke = Brushes.White, StrokeThickness = 2, RadiusX = 14, RadiusY = 14, IsHitTestVisible = false,
             Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 6, ShadowDepth = 0, Opacity = 0.6 }
         });
+        // Tout le bord s'attrape, pas seulement le trait du milieu. Les coins passent par-dessus.
+        foreach (var (across, far) in new[] { (true, false), (true, true), (false, false), (false, true) })
+        {
+            var side = new Border
+            {
+                Margin = across ? new Thickness(-10, 0, -10, 0) : new Thickness(0, -10, 0, -10), Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
+                Width = across ? 20 : double.NaN, Height = across ? double.NaN : 20,
+                HorizontalAlignment = !across ? HorizontalAlignment.Stretch : far ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                VerticalAlignment = across ? VerticalAlignment.Stretch : far ? VerticalAlignment.Bottom : VerticalAlignment.Top,
+                Cursor = across ? Cursors.SizeWE : Cursors.SizeNS,
+                Child = new Border
+                {
+                    Width = across ? 10 : 26, Height = across ? 26 : 10, CornerRadius = new CornerRadius(5), Background = Brushes.White,
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(0xE8, 0x59, 0x8F)), BorderThickness = new Thickness(2.5),
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            Grip(side, () => StartStretch(across, far), Stretch, EndStretch);
+            sides.Add(side);
+            frame.Children.Add(side);
+        }
         foreach (var (right, down) in new[] { (false, false), (true, false), (false, true), (true, true) })
         {
             // Zone à attraper plus large que le rond qu'on voit.
@@ -244,24 +269,92 @@ public sealed class WidgetWindow : Window
                 Cursor = right == down ? Cursors.SizeNWSE : Cursors.SizeNESW,
                 Child = new System.Windows.Shapes.Ellipse { Width = 16, Height = 16, Fill = Brushes.White, Stroke = new SolidColorBrush(Color.FromRgb(0xE8, 0x59, 0x8F)), StrokeThickness = 3 }
             };
-            corner.MouseLeftButtonDown += (_, e) =>
-            {
-                e.Handled = true;
-                if (SecondPress(Environment.TickCount64)) return;
-                StartResize(right, down);
-                corner.CaptureMouse();
-            };
-            corner.MouseMove += (_, _) =>
-            {
-                if (!corner.IsMouseCaptured) return;
-                GetCursorPos(out var cursor);
-                var dpi = VisualTreeHelper.GetDpi(this);
-                Resize(new Point(cursor.X / dpi.DpiScaleX, cursor.Y / dpi.DpiScaleY));
-            };
-            corner.MouseLeftButtonUp += (_, e) => { e.Handled = true; corner.ReleaseMouseCapture(); };
-            corner.LostMouseCapture += (_, _) => EndResize();
+            Grip(corner, () => StartResize(right, down), Resize, EndResize);
             frame.Children.Add(corner);
         }
+    }
+
+    private readonly List<Border> sides = [];
+
+    // Une poignée : on appuie, on tire, on lâche.
+    private void Grip(Border handle, Action start, Action<Point> move, Action end)
+    {
+        handle.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            if (SecondPress(Environment.TickCount64)) return;
+            start();
+            handle.CaptureMouse();
+        };
+        handle.MouseMove += (_, _) =>
+        {
+            if (!handle.IsMouseCaptured) return;
+            GetCursorPos(out var cursor);
+            var dpi = VisualTreeHelper.GetDpi(this);
+            move(new Point(cursor.X / dpi.DpiScaleX, cursor.Y / dpi.DpiScaleY));
+        };
+        handle.MouseLeftButtonUp += (_, e) => { e.Handled = true; handle.ReleaseMouseCapture(); };
+        handle.LostMouseCapture += (_, _) => end();
+    }
+
+    // Un bord qu'on tire : celui d'en face ne bouge pas, et l'autre dimension non plus.
+    private (bool Across, bool Far, Rect Card, double Main, double From, double Now)? stretch;
+
+    internal void StartStretch(bool across, bool far)
+    {
+        var card = new Rect(Left + 18, Top + 18, ActualWidth - 36, ActualHeight - 36);
+        var main = Widgets.Part(Config, card.Size);
+        var from = Widgets.Stretched(Config, across ? "wide" : "high");
+        stretch = (across, far, card, across ? main.Width : main.Height, from, from);
+    }
+
+    internal void Stretch(Point cursor)
+    {
+        if (stretch is not { } s) return;
+        var (near, length) = s.Across ? (s.Card.X, s.Card.Width) : (s.Card.Y, s.Card.Height);
+        var anchor = s.Far ? near : near + length;
+        // Ce qui ne s'étire pas : le nom d'un groupe, le bord d'un polaroid.
+        var rest = length - s.Main;
+        Rect At(double k)
+        {
+            var size = rest + s.Main * k / s.From;
+            var start = s.Far ? anchor : anchor - size;
+            return s.Across ? new(start, s.Card.Y, size, s.Card.Height) : new(s.Card.X, start, s.Card.Width, size);
+        }
+        double For(double line) => ((line - anchor) * (s.Far ? 1 : -1) - rest) * s.From / s.Main;
+        var wanted = For(s.Across ? cursor.X : cursor.Y);
+        // Comme par les coins : case par case, et on s'arrête contre ce qui est déjà là.
+        var now = (s.Across ? GridOverlay.Lines() : GridOverlay.Rows()).Select(For)
+            .Where(k => k is >= Widgets.MinStretch and <= Widgets.MaxStretch)
+            .Append(s.From).Where(k => k <= s.From || Host.Fits(this, At(k), s.Card)).MinBy(k => Math.Abs(k - wanted));
+        Host.ShowGhost(At(now));
+        if (Math.Abs(now - s.Now) < 0.001) return;
+        stretch = s with { Now = now };
+        Config.Set(s.Across ? "wide" : "high", Math.Abs(now - 1) < 0.005 ? 1 : now);
+        Redraw();
+        UpdateLayout();
+        if (s.Across) Left = s.Far ? anchor - 18 : anchor - ActualWidth + 18;
+        else Top = s.Far ? anchor - 18 : anchor - ActualHeight + 18;
+    }
+
+    internal void EndStretch()
+    {
+        if (stretch is not { } s) return;
+        stretch = null;
+        Host.EndDrag();
+        if (Math.Abs(s.Now - s.From) < 0.001) return;
+        lastPress = long.MinValue / 2;
+        Host.KeepInside(this);
+    }
+
+    // Redessine le widget sans lâcher la poignée qu'on tient.
+    private void Redraw()
+    {
+        StopTimers();
+        var grid = (Grid)Content;
+        grid.Children.Remove(body);
+        body = Widgets.Build(this);
+        grid.Children.Insert(0, body);
     }
 
     // Le coin opposé ne bouge pas.
@@ -363,6 +456,7 @@ public sealed class WidgetWindow : Window
         Changed();
     }
 
+    // Le clic droit ne montre que ce qui sert. Un réglage rare n'apparaît que s'il a déjà été changé, pour pouvoir revenir en arrière.
     private void BuildMenu()
     {
         var menu = ContextMenu!;
@@ -386,15 +480,15 @@ public sealed class WidgetWindow : Window
                 if (Config.Get("frame", "Fin") == "Polaroid")
                 {
                     menu.Items.Add(Item("Écrire une légende…", () => Ask("Légende de l’image", "caption", "")));
-                    menu.Items.Add(Choices("Inclinaison", [("-6", "Penchée à gauche"), ("0", "Droite"), ("6", "Penchée à droite")], "tilt", "0"));
+                    if (Config.Options.ContainsKey("tilt")) menu.Items.Add(Choices("Inclinaison", [("-6", "Penchée à gauche"), ("0", "Droite"), ("6", "Penchée à droite")], "tilt", "0"));
                 }
-                menu.Items.Add(Choices("Ajustement", [("Remplir", "Remplir le cadre"), ("Entière", "Image entière")], "fit", "Remplir"));
+                if (Config.Options.ContainsKey("fit")) menu.Items.Add(Choices("Ajustement", [("Remplir", "Remplir le cadre"), ("Entière", "Image entière")], "fit", "Remplir"));
                 break;
             case "shortcut":
                 menu.Items.Add(Item("Choisir une appli ou un fichier…", () => Widgets.ChooseTarget(this)));
                 menu.Items.Add(Item("Renommer…", () => Ask("Nom du raccourci", "name", "")));
                 menu.Items.Add(Choices("Style", [("Logo", "Juste le logo"), ("Carte", "Logo dans une carte")], "style", "Logo"));
-                menu.Items.Add(Toggle("Afficher le nom", "showname", Config.Get("style", "Logo") == "Logo" ? "non" : "oui"));
+                if (Config.Options.ContainsKey("showname")) menu.Items.Add(Toggle("Afficher le nom", "showname", Config.Get("style", "Logo") == "Logo" ? "non" : "oui"));
                 if (Config.Target is not null) menu.Items.Add(Item("Enlever l’appli", () => { Config.Target = null; Changed(); }));
                 break;
             case "group":
@@ -413,23 +507,23 @@ public sealed class WidgetWindow : Window
                 menu.Items.Add(Item("Dégrouper", () => Host.Ungroup(this)));
                 break;
             case "clock":
-                menu.Items.Add(Choices("Format", [("24", "24 h"), ("12", "12 h (AM/PM)")], "format", "24"));
-                menu.Items.Add(Toggle("Secondes", "seconds", "non"));
-                menu.Items.Add(Toggle("Date", "date", "oui"));
-                menu.Items.Add(Choices("Alignement", [("Gauche", "À gauche"), ("Centre", "Au centre"), ("Droite", "À droite")], "align", "Gauche"));
-                menu.Items.Add(Choices("Chiffres", [("Gras", "Gras"), ("Fins", "Fins")], "weight", "Gras"));
+                if (Config.Options.ContainsKey("format")) menu.Items.Add(Choices("Format", [("24", "24 h"), ("12", "12 h (AM/PM)")], "format", "24"));
+                if (Config.Options.ContainsKey("seconds")) menu.Items.Add(Toggle("Secondes", "seconds", "non"));
+                if (Config.Options.ContainsKey("date")) menu.Items.Add(Toggle("Date", "date", "oui"));
+                if (Config.Options.ContainsKey("align")) menu.Items.Add(Choices("Alignement", [("Gauche", "À gauche"), ("Centre", "Au centre"), ("Droite", "À droite")], "align", "Gauche"));
+                if (Config.Options.ContainsKey("weight")) menu.Items.Add(Choices("Chiffres", [("Gras", "Gras"), ("Fins", "Fins")], "weight", "Gras"));
                 break;
             case "notes":
                 menu.Items.Add(Item("Renommer…", () => Ask("Titre des notes", "title", "Notes")));
                 menu.Items.Add(Choices("Taille du texte", [("Petit", "Petit"), ("Normal", "Normal"), ("Grand", "Grand")], "textsize", "Normal"));
                 break;
             case "calendar":
-                menu.Items.Add(Choices("La semaine commence le", [("Lundi", "Lundi"), ("Dimanche", "Dimanche")], "weekstart", "Lundi"));
+                if (Config.Options.ContainsKey("weekstart")) menu.Items.Add(Choices("La semaine commence le", [("Lundi", "Lundi"), ("Dimanche", "Dimanche")], "weekstart", "Lundi"));
                 break;
             case "music":
-                menu.Items.Add(Toggle("Pochette", "cover", "oui"));
-                menu.Items.Add(Toggle("Boutons", "controls", "oui"));
-                menu.Items.Add(Toggle("Durée du morceau", "time", "oui"));
+                if (Config.Options.ContainsKey("cover")) menu.Items.Add(Toggle("Pochette", "cover", "oui"));
+                if (Config.Options.ContainsKey("controls")) menu.Items.Add(Toggle("Boutons", "controls", "oui"));
+                if (Config.Options.ContainsKey("time")) menu.Items.Add(Toggle("Durée du morceau", "time", "oui"));
                 break;
         }
         menu.Items.Add(new Separator());
@@ -458,7 +552,9 @@ public sealed class WidgetWindow : Window
         foreach (var (key, label) in Widgets.Fonts)
             fonts.Items.Add(Item(label, () => { Config.Font = key; Changed(); }, Config.Font == key));
         look.Items.Add(fonts);
-        look.Items.Add(Item("Ombre", () => { Config.Shadow = !Config.Shadow; Changed(); }, Config.Shadow));
+        if (Widgets.Stretched(Config, "wide") != 1 || Widgets.Stretched(Config, "high") != 1)
+            look.Items.Add(Item("Remettre sa forme normale", () => { Config.Set("wide", (string?)null); Config.Set("high", (string?)null); Changed(); }));
+        if (!Config.Shadow) look.Items.Add(Item("Ombre", () => { Config.Shadow = !Config.Shadow; Changed(); }, Config.Shadow));
         if (Config.Type != "photo")
         {
             look.Items.Add(new Separator());
@@ -474,7 +570,7 @@ public sealed class WidgetWindow : Window
             add.Items.Add(Item(name, () => Host.AddWidget(type, new Point(Left + 40, Top + 40))));
         menu.Items.Add(add);
         menu.Items.Add(Item("Dupliquer ce widget", () => Host.Duplicate(Config)));
-        menu.Items.Add(Item("Verrouiller les widgets", () => Host.SetLocked(!Host.Board.Locked), Host.Board.Locked));
+        menu.Items.Add(Item(Host.Board.Locked ? "Déverrouiller les widgets" : "Verrouiller les widgets", () => Host.SetLocked(!Host.Board.Locked)));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Retirer ce widget", () => Host.RemoveWidget(this)));
     }

@@ -26,8 +26,6 @@ internal sealed class Config
     public Dictionary<string, Usage> Used { get; set; } = [];
     // Celles qu'on ne veut plus voir dans le menu.
     public List<string> Unwanted { get; set; } = [];
-    public bool Sound { get; set; } = true;
-    public bool StartKey { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
 
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Manege");

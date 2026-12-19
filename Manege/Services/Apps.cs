@@ -15,6 +15,14 @@ internal sealed class AppEntry
     internal bool Pinned { get; set; }
     internal List<IntPtr> Windows { get; set; } = [];
     internal bool Active { get; set; }
+    // Les notifications pas encore vues, et vrai quand l'appli réclame l'attention sans donner de numéro.
+    internal int Unread { get; set; }
+    internal bool Calls { get; set; }
+    // Discord : ses clignotements, le dernier compté, et si sa pastille de Windows est apparue depuis.
+    internal bool IsDiscord => Path.GetFileName(Exe ?? "").StartsWith("Discord", StringComparison.OrdinalIgnoreCase) || AppId is null && Name.StartsWith("Discord", StringComparison.OrdinalIgnoreCase);
+    internal Flashes Flashes { get; } = new();
+    internal long Flashed { get; set; } = long.MinValue / 2;
+    internal bool Badged { get; set; }
     internal double Jump { get; set; }
     internal double X { get; set; }
     internal double Shift { get; set; }   // Le chemin qui reste à faire pour rejoindre sa place.
@@ -107,6 +115,9 @@ internal static class Apps
             var active = now.Contains(front);
             changed |= now.Count > 0 != app.Windows.Count > 0 || active != app.Active;
             (app.Windows, app.Active) = (now, active);
+            // Ouverte devant nous : c'est vu.
+            if (active && (app.Unread > 0 || app.Calls)) (app.Unread, app.Calls, changed) = (0, false, true);
+            if (now.Count == 0) app.Calls = false;
         }
         return apps.RemoveAll(a => !a.Pinned && a.Windows.Count == 0) > 0 || changed;
     }

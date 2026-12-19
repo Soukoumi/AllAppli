@@ -32,7 +32,7 @@ internal static class Widgets
     private static readonly string[] ImageExtensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".tif", ".tiff"];
 
     internal sealed record Theme(Brush Background, Brush Foreground, Brush Muted, Brush Border, Brush Accent, Brush OnAccent, bool LightText = true, bool Bare = false);
-    private sealed record Look(Theme Theme, double K, double Radius, FontFamily Font, bool Shadow, double Opacity, ImageBrush? Image, WidgetConfig Config);
+    private sealed record Look(Theme Theme, double K, double W, double H, double Radius, FontFamily Font, bool Shadow, double Opacity, ImageBrush? Image, WidgetConfig Config);
 
     private static readonly CultureInfo French = new("fr-FR");
     private static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
@@ -91,6 +91,30 @@ internal static class Widgets
     };
     internal const double MinScale = 0.4, MaxScale = 3;
 
+    // Combien de fois plus large (« wide ») ou plus haut (« high ») que sa forme normale.
+    internal const double MinStretch = 0.5, MaxStretch = 6;
+    internal static double Stretched(WidgetConfig config, string side) => Math.Clamp(config.Number(side, 1), MinStretch, MaxStretch);
+
+    // Un logo tout seul n'a rien à étirer.
+    internal static bool CanStretch(WidgetConfig config) => config.Type != "shortcut" || config.Get("style", "Logo") != "Logo" || !DesktopIcons.Exists(config.Target);
+
+    // La partie du widget qui s'étire, sans le nom d'un groupe ni le bord d'un polaroid.
+    internal static Size Part(WidgetConfig config, Size card)
+    {
+        var (w, h) = (Scale(config.Size) * Stretched(config, "wide"), Scale(config.Size) * Stretched(config, "high"));
+        return config.Type switch
+        {
+            "group" => new(150 * w, 150 * h),
+            "photo" => new(ShapeOf(config).Width * w, ShapeOf(config).Height * h),
+            _ => card
+        };
+    }
+
+    private static Size ShapeOf(WidgetConfig config) => config.Get("shape", "Carré") switch
+    {
+        "Portrait" => new(200, 270), "Paysage" => new(310, 210), _ => new(240, 240)
+    };
+
     private static FontFamily FontOf(string key) => key switch
     {
         "Compacte" => new("Bahnschrift"),
@@ -125,7 +149,9 @@ internal static class Widgets
         var theme = ThemeOf(config);
         if (config.Get("accent", "") is { Length: > 0 } accent)
             try { theme = theme with { Accent = B(accent), OnAccent = IsLight(C(accent)) ? B("#17131F") : Brushes.White }; } catch (FormatException) { }
-        look = new Look(theme, k, radius, FontOf(config.Font), config.Shadow, config.Opacity, background, config);
+        // Étiré d'un seul côté, le widget gagne de la place mais ses textes gardent leur taille ; trop étroit, ils rapetissent pour tenir.
+        var (wide, high) = (Stretched(config, "wide"), Stretched(config, "high"));
+        look = new Look(theme, k * Math.Min(wide, high), k * wide, k * high, radius, FontOf(config.Font), config.Shadow, config.Opacity, background, config);
     }
 
     // ---------- Briques ----------
@@ -280,7 +306,7 @@ internal static class Widgets
         stack.Children.Add(time);
         if (showDate) stack.Children.Add(date);
         var width = (twelve ? 70 : 0) + (seconds ? 110 : 0) + 300;
-        return Card(width * k, (showDate ? 150 : 124) * k, stack, 26 * k);
+        return Card(width * look.W, (showDate ? 150 : 124) * look.H, stack, 26 * k);
     }
 
     // ---------- Photo ----------
@@ -295,12 +321,7 @@ internal static class Widgets
         var config = window.Config;
         var theme = look.Theme;
         var k = look.K;
-        var (width, height) = config.Get("shape", "Carré") switch
-        {
-            "Portrait" => (200.0, 270.0), "Paysage" => (310.0, 210.0), _ => (240.0, 240.0)
-        };
-        width *= k;
-        height *= k;
+        var (width, height) = (ShapeOf(config).Width * look.W, ShapeOf(config).Height * look.H);
         var round = config.Get("shape", "Carré") == "Rond";
         var path = config.Image;
         var images = FolderImages(config.Get("folder", ""));
@@ -413,10 +434,12 @@ internal static class Widgets
         var size = 136 * k;
         var target = config.Target;
         var logoOnly = config.Get("style", "Logo") == "Logo";
+        // Son raccourci est parti du bureau : il réapparaîtra avec lui.
+        if (target is not null && DesktopIcons.Gone(target)) return new Grid();
         if (!DesktopIcons.Exists(target))
         {
             window.Clicked = () => ChooseTarget(window);
-            return Card(size, size, Dashed(k * 0.7, Plus(k * 0.8, "Ajouter une appli")), 10 * k);
+            return Card(136 * look.W, 136 * look.H, Dashed(k * 0.7, Plus(k * 0.8, "Ajouter une appli")), 10 * k);
         }
         window.DoubleClicked = () => Open(target!);
         var name = config.Get("name", "");
@@ -445,7 +468,7 @@ internal static class Widgets
             if (look.Shadow) logo.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.4 };
             return stack;
         }
-        var card = Card(size, size, stack, 10 * k);
+        var card = Card(136 * look.W, 136 * look.H, stack, 10 * k);
         card.ToolTip = name;
         return card;
     }
@@ -481,22 +504,28 @@ internal static class Widgets
         return logo;
     }
 
+    // Les applis du groupe encore sur le bureau.
+    private static List<string> Here(Models.WidgetConfig config) => [.. config.Targets.Where(t => !DesktopIcons.Gone(t))];
+
     private static FrameworkElement Group(WidgetWindow window)
     {
         var config = window.Config;
         var theme = look.Theme;
         var k = look.K;
-        var size = 150 * k;
-        var apps = config.Targets;
+        var (width, height) = (150 * look.W, 150 * look.H);
+        var apps = Here(config);
         if (apps.Count == 0)
         {
             window.Clicked = () => AddToGroup(window);
-            return Card(size, size, Dashed(k * 0.7, Plus(k * 0.8, "Ajouter des applis")), 10 * k);
+            return Card(width, height, Dashed(k * 0.7, Plus(k * 0.8, "Ajouter des applis")), 10 * k);
         }
-        var columns = apps.Count <= 4 ? 2 : 3;
-        var cell = (size - 28 * k) / columns;
-        var grid = new UniformGrid { Columns = columns, Rows = columns, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var target in apps.Take(columns * columns))
+        // Les icônes prennent toute la place : le rangement qui les montre le plus grand possible.
+        var (inW, inH, cell) = (width - 28 * k, height - 28 * k, 122 * k / (apps.Count <= 4 ? 2 : 3));
+        for (var n = 1; n <= apps.Count; n++) cell = Math.Max(cell, Math.Min(inW / n, inH / Math.Ceiling(apps.Count / (double)n)));
+        if (look.W == look.H) cell = 122 * k / (apps.Count <= 4 ? 2 : 3);
+        var (columns, rows) = ((int)(inW / cell + 0.01), (int)(inH / cell + 0.01));
+        var grid = new UniformGrid { Columns = columns, Rows = rows, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var target in apps.Take(columns * rows))
         {
             var logo = Logo(target, cell * 0.72);
             logo.Margin = new Thickness(cell * 0.14);
@@ -504,12 +533,12 @@ internal static class Widgets
         }
         window.Clicked = () => OpenGroup(window);
         PreparePanel(window);
-        var card = Card(size, size, grid, 12 * k);
+        var card = Card(width, height, grid, 12 * k);
         card.Cursor = Cursors.Hand;
         var stack = new StackPanel();
         stack.Children.Add(card);
         var name = Text(config.Get("name", "Groupe"), Math.Max(12, 14 * k), Brushes.White, k < 0.8 ? FontWeights.Normal : FontWeights.SemiBold);
-        name.MaxWidth = size + 24;
+        name.MaxWidth = width + 24;
         name.HorizontalAlignment = HorizontalAlignment.Center;
         name.Margin = new Thickness(0, k < 0.8 ? -14 : -10 * k, 0, 10);
         name.Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 1, Direction = 270, Opacity = 0.9 };
@@ -520,10 +549,9 @@ internal static class Widgets
     // Ouvre le groupe en grand, par-dessus tout. Un clic ailleurs le referme.
     internal static void OpenGroup(WidgetWindow window)
     {
-        if (window.Config.Targets.Count == 0) return;
+        if (Here(window.Config).Count == 0) return;
         window.Panel ??= BuildPanel(window);
-        var size = 150 * Scale(window.Config.Size);
-        window.Panel.Open(new Rect(window.Left + 18, window.Top + 18, size, size));
+        window.Panel.Open(new Rect(new Point(window.Left + 18, window.Top + 18), Part(window.Config, default)));
     }
 
     // Refait le panneau d'avance, quand le PC n'a rien d'autre à faire.
@@ -538,7 +566,7 @@ internal static class Widgets
         window.Panel = null;
         window.Dispatcher.InvokeAsync(() =>
         {
-            if (window.Panel is null && window.IsVisible && !Application.Current.Windows.OfType<WidgetWindow>().Any(w => w.IsDragging) && window.Config.Targets.Count > 0) window.Panel = BuildPanel(window);
+            if (window.Panel is null && window.IsVisible && !Application.Current.Windows.OfType<WidgetWindow>().Any(w => w.IsDragging) && Here(window.Config).Count > 0) window.Panel = BuildPanel(window);
         }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
@@ -553,7 +581,8 @@ internal static class Widgets
         var solid = look.Image is null && (theme.Bare || config.Theme == "Verre");
         var ink = solid ? Brushes.White : theme.Foreground;
         var hover = look.Image is not null || solid || theme.LightText ? B("#2EFFFFFF") : B("#1A000000");
-        var count = config.Targets.Count;
+        var here = Here(config);
+        var count = here.Count;
         var panel = new UniformGrid { Columns = count <= 4 ? Math.Max(1, Math.Min(count, 2)) : count <= 9 ? 3 : count <= 16 ? 4 : 5, HorizontalAlignment = HorizontalAlignment.Center };
         var popup = new Window
         {
@@ -561,7 +590,7 @@ internal static class Widgets
             Topmost = true, SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize, Title = "Vitrine"
         };
         GroupPanel big = null!;
-        foreach (var target in config.Targets)
+        foreach (var target in here)
         {
             var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             var logo = Logo(target, 72 * k);
@@ -665,9 +694,11 @@ internal static class Widgets
         var captured = item.IsMouseCaptured;
         panel.Children.RemoveAt(from);
         panel.Children.Insert(to, item);
-        var target = targets[from];
-        targets.RemoveAt(from);
-        targets.Insert(to, target);
+        // Le panneau ne montre pas celles qui ont quitté le bureau : on se repère à la voisine, pas au numéro.
+        var here = targets.Where(t => !DesktopIcons.Gone(t)).ToList();
+        var (target, next) = (here[from], here[to]);
+        targets.Remove(target);
+        targets.Insert(targets.IndexOf(next) + (to > from ? 1 : 0), target);
         panel.UpdateLayout();
         if (captured) item.CaptureMouse();
     }
@@ -697,7 +728,7 @@ internal static class Widgets
     {
         var config = window.Config;
         var theme = look.Theme;
-        var k = look.K;
+        var k = Scale(config.Size); // Plus de place, c'est plus de lignes : le texte garde sa taille.
         var fontSize = config.Get("textsize", "Normal") switch { "Petit" => 13.0, "Grand" => 20.0, _ => 16.0 } * k;
         var dock = new DockPanel();
         var head = Text(config.Get("title", "Notes"), 14 * k, theme.Muted, FontWeights.SemiBold);
@@ -724,7 +755,7 @@ internal static class Widgets
         area.Children.Add(box);
         area.Children.Add(hint);
         dock.Children.Add(area);
-        return Card(280 * k, 240 * k, dock, 22 * k);
+        return Card(280 * look.W, 240 * look.H, dock, 22 * k);
     }
 
     // ---------- Calendrier ----------
@@ -735,9 +766,11 @@ internal static class Widgets
         var k = look.K;
         var sunday = window.Config.Get("weekstart", "Lundi") == "Dimanche";
         var today = DateTime.Today;
-        var root = new StackPanel();
+        // Étiré en hauteur, les semaines s'écartent pour remplir.
+        Panel root = look.H > look.K * 1.01 ? new DockPanel() : new StackPanel();
         var title = Text(Capitalize(today.ToString("MMMM yyyy", French)), 18 * k, theme.Foreground, FontWeights.Bold);
         title.Margin = new Thickness(4 * k, 0, 0, 10 * k);
+        DockPanel.SetDock(title, Dock.Top);
         root.Children.Add(title);
         var grid = new UniformGrid { Columns = 7 };
         var heads = sunday ? new[] { "D", "L", "M", "M", "J", "V", "S" } : ["L", "M", "M", "J", "V", "S", "D"];
@@ -765,7 +798,7 @@ internal static class Widgets
         }
         root.Children.Add(grid);
         window.Every(TimeSpan.FromMinutes(1), () => { if (DateTime.Today != today) window.Rebuild(); });
-        return Card(290 * k, 286 * k, root, 20 * k);
+        return Card(290 * look.W, 286 * look.H, root, 20 * k);
     }
 
     // ---------- Musique ----------
@@ -797,16 +830,24 @@ internal static class Widgets
         return track;
     }
 
+    // Ce qu'on a entendu en dernier, et sa pochette.
+    private static NowPlaying? heard;
+    private static (string Title, BitmapImage? Image) sleeve = ("", null);
+
     private static FrameworkElement Music(WidgetWindow window)
     {
         var config = window.Config;
         var theme = look.Theme;
-        var k = look.K;
         var showCover = config.Get("cover", "oui") == "oui";
         var showControls = config.Get("controls", "oui") == "oui";
+        var (width, height) = ((showCover ? 380 : 300) * look.W, (showControls ? 126 : 96) * look.H);
+        // Plus haut que large : la pochette passe au-dessus du titre.
+        var tall = showCover && height > width * 0.95;
+        var k = tall ? Math.Min(width / 250, height / 260) : look.K;
         var placeholder = G("#FF6FA5", "#8B7CFF");
         var note = Icon("", 30 * k, Brushes.White);
-        var side = (showControls ? 78 : 54) * k;
+        // La pochette grandit avec la hauteur, sans manger la place du titre.
+        var side = tall ? Math.Min(width - 40 * k, height - (showControls ? 164 : 120) * k) : Math.Max((showControls ? 78 : 54) * k, Math.Min(height - 48 * k, width - 40 * k - 226 * k));
         var cover = new Border { Width = side, Height = side, CornerRadius = new CornerRadius(Math.Min(18 * k, look.Radius)), Background = placeholder, Child = note };
         var title = Text("Rien en lecture", 17 * k, theme.Foreground, FontWeights.Bold);
         var artist = Text("Lance une musique", 13 * k, theme.Muted, FontWeights.Normal);
@@ -836,9 +877,9 @@ internal static class Widgets
             (done.Width, rest.Width) = (new GridLength(share, GridUnitType.Star), new GridLength(1 - share, GridUnitType.Star));
         }
         var last = "";
-        async void Refresh()
+        void Show(NowPlaying? now)
         {
-            var now = current = await MediaService.GetAsync();
+            current = now;
             Tick();
             if (now is null)
             {
@@ -851,15 +892,24 @@ internal static class Widgets
             title.Text = now.Title;
             artist.Text = now.Artist;
             play.Text = now.Playing ? "" : "";
-            if (now.Title == last || !showCover) return;
-            last = now.Title;
-            var image = await MediaService.CoverAsync();
+        }
+        void Paint(BitmapImage? image)
+        {
             cover.Background = image is not null ? new ImageBrush(image) { Stretch = Stretch.UniformToFill } : placeholder;
             note.Visibility = image is not null ? Visibility.Collapsed : Visibility.Visible;
         }
+        async void Refresh()
+        {
+            Show(heard = await MediaService.GetAsync());
+            if (heard is not { } now || now.Title == last || !showCover) return;
+            last = now.Title;
+            var image = await MediaService.CoverAsync();
+            sleeve = (now.Title, image);
+            Paint(image);
+        }
         async void Do(Func<Task> action) { await action(); await Task.Delay(350); Refresh(); }
 
-        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(showCover ? 16 * k : 4 * k, 0, 0, 0) };
+        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = tall ? new Thickness(0, 14 * k, 0, 0) : new Thickness(showCover ? 16 * k : 4 * k, 0, 0, 0) };
         texts.Children.Add(title);
         texts.Children.Add(showControls ? artist : Beside(artist, time));
         if (showControls)
@@ -878,13 +928,29 @@ internal static class Widgets
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         if (showCover) grid.Children.Add(cover);
-        Grid.SetColumn(texts, 1);
-        grid.Children.Add(texts);
+        if (tall)
+        {
+            grid.Children.Clear();
+            var pile = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { cover, texts } };
+            Grid.SetColumnSpan(pile, 2);
+            grid.Children.Add(pile);
+        }
+        else
+        {
+            Grid.SetColumn(texts, 1);
+            grid.Children.Add(texts);
+        }
         Grid.SetColumnSpan(track, 2);
         grid.Children.Add(track);
+        // Redessiné pendant qu'on l'étire : il repart de ce qu'il montrait, sans clignoter.
+        if (heard is not null)
+        {
+            Show(heard);
+            if (showCover && sleeve.Image is not null && sleeve.Title == heard.Title) { last = heard.Title; Paint(sleeve.Image); }
+        }
         Refresh();
         window.Every(TimeSpan.FromSeconds(2), Refresh);
         if (showTime) window.Every(TimeSpan.FromSeconds(1), Tick);
-        return Card((showCover ? 380 : 300) * k, (showControls ? 126 : 96) * k, grid, 20 * k);
+        return Card(width, height, grid, 20 * k);
     }
 }

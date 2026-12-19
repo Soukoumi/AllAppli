@@ -149,13 +149,12 @@ public sealed partial class App : Application
     internal ContextMenu Menu()
     {
         var m = new ContextMenu();
-        m.Items.Add(Soi.Item("Ne plus rien garder pour l’instant", () => { Config.Paused = !Config.Paused; Soi.Save(Config); pocket.Refresh(); }, Config.Paused));
+        m.Items.Add(Soi.Item(Config.Paused ? "Recommencer à garder mes copies" : "Ne plus rien garder pour l’instant", () => { Config.Paused = !Config.Paused; Soi.Save(Config); pocket.Refresh(); }));
         if (lastApp is { } app && !Config.Hidden.Contains(app, StringComparer.OrdinalIgnoreCase))
             m.Items.Add(Soi.Item($"Cacher la bosse dans {app}", () => { Config.Hidden.Add(app); Soi.Save(Config); }));
-        foreach (var hidden in Config.Hidden.ToList()) m.Items.Add(Soi.Item($"Cachée dans {hidden}", () => { Config.Hidden.Remove(hidden); Soi.Save(Config); }, true));
+        foreach (var hidden in Config.Hidden.ToList()) m.Items.Add(Soi.Item($"Remontrer la bosse dans {hidden}", () => { Config.Hidden.Remove(hidden); Soi.Save(Config); }));
         m.Items.Add(new Separator());
         m.Items.Add(Soi.Item("Ouvrir au démarrage du PC", () => StartupService.SetEnabled(!StartupService.IsEnabled()), StartupService.IsEnabled()));
-        m.Items.Add(Soi.Item("Se mettre à jour toute seule", () => { Config.AutoUpdate = !Config.AutoUpdate; Soi.Save(Config); }, Config.AutoUpdate));
         m.Items.Add(new Separator());
         m.Items.Add(Soi.Item("Quitter Poche", Shutdown));
         return m;

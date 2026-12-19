@@ -72,9 +72,20 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
 #rouleau button{position:absolute;left:15px;top:114px;width:260px;height:172px;padding:0;background:#2a2a2d;backface-visibility:hidden;text-align:left;display:flex;flex-direction:column}
 #rouleau b{font-weight:400;font-size:14px;padding:5px 10px}#rouleau span{flex:1;width:100%}
 #ouvre{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#141415;border-radius:8px;padding:12px 20px}
+#jaquette-essai{background:#000;height:420px;cursor:grab;touch-action:pan-y}
+#jaquette-essai:focus-visible{outline:3px solid var(--encre);outline-offset:3px}
+#jaquette-essai .bande{position:absolute;top:0;height:100%;transform:skewX(-8deg);overflow:hidden}
+#jaquette-essai .bande span{position:absolute;left:50%;bottom:26px;writing-mode:vertical-rl;transform:translateX(-50%) skewX(8deg) rotate(180deg);white-space:nowrap;font-weight:600;font-size:18px}
+#fiche{position:absolute;bottom:0;margin-left:-20px;height:132px;background:#fff;color:#000;transform:skewX(-8deg);overflow:hidden}
+#fiche div{transform:skewX(8deg);padding:14px 20px 0 34px;white-space:nowrap}
+#fiche b{display:block;font-size:30px;line-height:1.2}#fiche small{font-size:14px}
+#benne-essai{background:#0c0c0e;height:420px}
+#benne-essai canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#benne-essai p{position:absolute;left:24px;top:18px;margin:0;right:24px;pointer-events:none}
+#benne-essai button{position:absolute;left:24px;top:54px;background:#fff;color:#000;padding:7px 16px;font-weight:600}
 .appli+.appli{margin-top:64px}
 .suite{margin-top:56px;border-top:1px solid var(--trait);padding-top:24px;color:var(--doux)}
-@media(max-width:640px){.page{padding-top:24px}.bureau{height:480px}.tete .bouton{display:block;text-align:center}.tete>div:last-child{width:100%}}
+@media(max-width:640px){.page{padding-top:24px}.bureau{height:480px}.tete .bouton{display:block;text-align:center}#fiche div{padding:16px 8px 0 26px;white-space:normal}#fiche b{font-size:21px;white-space:nowrap}#fiche small{font-size:12px;display:block;line-height:1.3}.tete>div:last-child{width:100%}}
 @media(prefers-reduced-motion:reduce){.w{transition:none}}
 </style>
 </head>
@@ -108,7 +119,8 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
           <ul>
             <li>Images et GIF, horloge, calendrier, notes, musique</li>
             <li>Raccourcis et groupes d’applis : glisse une appli sur une autre</li>
-            <li>Couleurs, taille, police, coins et image de fond au choix</li>
+            <li>Tire un bord pour élargir ou allonger un widget, un coin pour tout agrandir</li>
+            <li>Couleurs, police, coins et image de fond au choix</li>
           </ul>
         </div>
         <div>
@@ -116,7 +128,7 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
           <ol>
             <li>Mets <b>Vitrine.exe</b> dans un dossier où il restera.</li>
             <li>Ouvre-le : les widgets arrivent tout de suite, et reviendront à chaque démarrage du PC.</li>
-            <li>Elle se met à jour toute seule au démarrage. Ça se coupe dans son menu, près de l’horloge.</li>
+            <li>Elle se met à jour toute seule au démarrage.</li>
             <li>Si Windows affiche un écran bleu, c’est que l’appli n’est pas signée : « Informations complémentaires », puis « Exécuter quand même ».</li>
           </ol>
         </div>
@@ -141,6 +153,8 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
             <li>Le son du PC monte dans toute la barre, aux couleurs de la pochette</li>
             <li>Elle a son propre menu Démarrer, avec les applis que tu utilises vraiment, ses réglages rapides et son calendrier</li>
             <li>Tu baisses ou tu coupes le son de chaque appli séparément, dans les réglages rapides</li>
+            <li>Les notifications pas encore vues s’affichent en rouge sur l’appli, Discord compris</li>
+            <li>Avec Jaquette et Benne installées, leurs boutons arrivent dans la barre</li>
             <li>Elle prend les couleurs de ton fond d’écran, ou celles que tu choisis</li>
             <li>Le dépôt garde un fichier sous la main : glisse-le sur la barre, reprends-le plus tard</li>
           </ul>
@@ -218,6 +232,68 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
             <li>Mets <b>Barillet.exe</b> dans un dossier où il restera, puis ouvre-le.</li>
             <li>Les réglages sont dans le clic droit sur le rouleau.</li>
             <li>Il se met à jour tout seul au démarrage, et Windows peut afficher le même écran bleu que pour Vitrine.</li>
+          </ol>
+        </div>
+      </div>
+    </article>
+    <article class="appli" id="jaquette">
+      <div class="tete">
+        <div class="nom">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#000"/><path d="M6 6h4l-3 20H3z" fill="#e0503a"/><path d="M12 6h11l-3 20H9z" fill="#fff"/><path d="M25 6h4l-3 20h-4z" fill="#3f78d8"/></svg>
+          <div><h2>Jaquette</h2><p>Tous tes jeux installés au même endroit</p></div>
+        </div>
+        <div><a class="bouton" data-appli="Jaquette" href="https://github.com/Soukoumi/AllAppli/releases/download/Jaquette-v1.0.0/Jaquette.exe">Télécharger Jaquette</a><span class="taille">Windows 10 et 11, environ 160 Mo</span></div>
+      </div>
+      <div class="scene" id="jaquette-essai" tabindex="0" role="group" aria-label="Jeux d’essai, flèches gauche et droite pour les faire défiler"><div id="fiche"><div><span></span><b></b><small></small></div></div></div>
+      <p class="aide">Essaie : fais glisser les bandes, ou clique sur l’une d’elles. Les jeux d’ici sont inventés.</p>
+      <div class="infos">
+        <div>
+          <h3>Ce que ça fait</h3>
+          <ul>
+            <li>Elle trouve seule les jeux de Steam, Epic, GOG, du Microsoft Store, Roblox et Minecraft</li>
+            <li>Tu les fais défiler à la souris ou à la molette ; celui du milieu s’ouvre en grand</li>
+            <li>À côté de la pochette : le nom, le temps de jeu et la dernière connexion</li>
+            <li>Tu changes les images, tu corriges le temps de jeu ou tu ajoutes un jeu avec le clic droit</li>
+            <li>Tout reste sur ton PC</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Pour l’installer</h3>
+          <ol>
+            <li>Mets <b>Jaquette.exe</b> dans un dossier où il restera, puis ouvre-le.</li>
+            <li>Elle s’ouvre ensuite depuis le menu Démarrer, ou avec son bouton dans Manège.</li>
+            <li>Elle se met à jour toute seule au démarrage, et Windows peut afficher le même écran bleu que pour Vitrine.</li>
+          </ol>
+        </div>
+      </div>
+    </article>
+    <article class="appli" id="benne">
+      <div class="tete">
+        <div class="nom">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#0c0c0e"/><path d="M7 11l17-4" stroke="#fff" stroke-width="2.600" stroke-linecap="round"/><path d="M8.500 14h15l-1.500 12h-12z" fill="#fff"/></svg>
+          <div><h2>Benne</h2><p>Une poubelle qu’on a envie d’ouvrir</p></div>
+        </div>
+        <div><a class="bouton" data-appli="Benne" href="https://github.com/Soukoumi/AllAppli/releases/download/Benne-v1.0.0/Benne.exe">Télécharger Benne</a><span class="taille">Windows 10 et 11, environ 160 Mo</span></div>
+      </div>
+      <div class="scene" id="benne-essai"><canvas aria-label="Fichiers d’essai à attraper et à lancer"></canvas><p aria-live="polite">Lance-les vers le haut pour les remettre à leur place.</p><button>Tout refaire tomber</button></div>
+      <p class="aide">Essaie : attrape un fichier et lance-le. Par le haut, il retourne dans son dossier.</p>
+      <div class="infos">
+        <div>
+          <h3>Ce que ça fait</h3>
+          <ul>
+            <li>Ce que tu as jeté tombe et s’empile. Tu le lances vers le haut pour le récupérer, ou tu le supprimes pour de bon après confirmation</li>
+            <li>Les applis du bureau pas ouvertes depuis deux mois se rangent en un clic. Rien n’est désinstallé, et elles reviennent quand tu veux</li>
+            <li>Elle vide le cache de tes applis et de tes jeux, à la main ou toute seule au-dessus de la limite que tu choisis</li>
+            <li>C’est la vraie corbeille de Windows : rien n’est déplacé ailleurs</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Pour l’installer</h3>
+          <ol>
+            <li>Mets <b>Benne.exe</b> dans un dossier où il restera, puis ouvre-le.</li>
+            <li>Elle s’ouvre ensuite depuis le menu Démarrer, ou avec son bouton dans Manège. Glisse un fichier dessus pour le jeter.</li>
+            <li>Le cache ne se vide jamais tout seul avant que tu aies ouvert la page Cache une première fois.</li>
+            <li>Elle se met à jour toute seule au démarrage, et Windows peut afficher le même écran bleu que pour Vitrine.</li>
           </ol>
         </div>
       </div>
@@ -305,6 +381,44 @@ let dy=null;r.addEventListener('touchstart',t=>{dy=t.touches[0].clientY},{passiv
 e.addEventListener('pointerdown',p=>{if(p.button===0&&(p.target===devant||p.target===e))montre(false)});
 e.addEventListener('mousedown',m=>{if(m.button!==1)return;m.preventDefault();r.classList.contains('la')?choisit():montre(true)});
 but=pos=1;choisitSansFocus();function choisitSansFocus(){devant.style.background=F[1][1];devant.textContent=F[1][0];dessine()}})();
+// Les bandes de Jaquette, en petit.
+(()=>{
+const e=document.getElementById('jaquette-essai'),f=document.getElementById('fiche'),[nom,temps,vu]=f.querySelectorAll('span,b,small');
+const J=[['Volcan','#d9482b','41 h','hier'],['Orbite','#2f5fc4','126 h','aujourd’hui'],['Marécage','#3f7d46','8 h 20','il y a 3 jours'],['Bolide','#e0a526','63 h','il y a 2 semaines'],['Givre','#7fb4cf','17 h','il y a un mois'],['Donjon','#7a4a9c','204 h','hier'],['Récif','#1f8f8a','5 h 40','il y a 5 jours']],n=J.length;
+let pos=1,but=1,im=0,prise=null;
+const B=J.map(([t,c],i)=>{const b=document.createElement('div'),s=document.createElement('span');b.className='bande';b.style.background=c;s.textContent=t;b.append(s);e.insertBefore(b,f);return b});
+const mod=a=>((a%n)+n)%n;
+function dessine(){const W=e.clientWidth,g=Math.min(W*.6,620),p=Math.max(48,(W-g)/4);let w=0;
+  B.forEach((b,i)=>{let d=mod(i-pos);if(d>n/2)d-=n;const a=Math.abs(d),m=Math.max(0,1-a),L=p+(g-p)*m,x=W/2+(d<0?-1:1)*(a<1?a*(g+p)/2:(g+p)/2+(a-1)*p);b.style.left=x-L/2+'px';b.style.width=L-6+'px';b.style.visibility=a>3.2?'hidden':'visible';b.firstChild.style.opacity=1-Math.min(1,m*2);if(m>w){w=m;f.style.left=x-L/2+'px';f.style.width=L-6+'px'}});
+  const j=J[mod(Math.round(pos))];nom.textContent=j[0];temps.textContent=j[2]+' de jeu';vu.textContent='Dernière connexion '+j[3];f.style.opacity=Math.max(0,w*3-2)}
+function va(){cancelAnimationFrame(im);(function pas(){pos+=(but-pos)*.16;if(Math.abs(but-pos)<.002)pos=but;dessine();if(pos!==but)im=requestAnimationFrame(pas)})()}
+e.addEventListener('pointerdown',p=>{cancelAnimationFrame(im);prise={x:p.clientX,pos,loin:0};e.setPointerCapture(p.pointerId)});
+e.addEventListener('pointermove',p=>{if(!prise)return;prise.loin=Math.max(prise.loin,Math.abs(p.clientX-prise.x));pos=but=prise.pos-(p.clientX-prise.x)/190;dessine()});
+const fin=p=>{if(!prise)return;if(prise.loin<5&&p.type==='pointerup'){const x=p.clientX-e.getBoundingClientRect().left,g=Math.min(e.clientWidth*.6,620),q=Math.max(48,(e.clientWidth-g)/4),d=x-e.clientWidth/2;but=Math.round(prise.pos)+(Math.abs(d)<g/2?0:Math.sign(d)*Math.ceil((Math.abs(d)-g/2)/q))}else but=Math.round(pos);prise=null;va()};
+e.addEventListener('pointerup',fin);e.addEventListener('pointercancel',fin);
+e.addEventListener('keydown',k=>{if(k.key==='ArrowLeft'||k.key==='ArrowRight'){k.preventDefault();but=Math.round(but)+(k.key==='ArrowRight'?1:-1);va()}});
+addEventListener('resize',dessine);dessine()})();
+// La chute de Benne, en petit.
+(()=>{
+const e=document.getElementById('benne-essai'),c=e.querySelector('canvas'),x=c.getContext('2d'),dit=e.querySelector('p');
+const T=[['Photo','#e0503a'],['Vidéo','#3f78d8'],['Musique','#24a05a'],['Devoir','#f2f2f2'],['.zip','#e0a526'],['Jeu','#8b5fc7'],['Capture','#1f9c96'],['Vieux','#b9b9c0'],['Film','#d1588f'],['Appli','#5a86a8'],['Dessin','#ef7d3c'],['Cours','#9bbf4a']];
+let O=[],im=0,main=null,calme=0,la=false,av=0;
+const L=()=>e.clientWidth,H=()=>e.clientHeight;
+function remplit(){O=T.map(([t,f],i)=>({t,f,r:30+i%4*7,x:40+(L()-80)*((i*7%12)/11),y:-60-i*55,u:0,v:0,a:(i%5-2)*.2,w:0}));dit.textContent='Lance-les vers le haut pour les remettre à leur place.';va()}
+function pas(h){for(const o of O){o.v+=1900*h;if(o===main){o.u=(main.mx-o.x)*16;o.v=(main.my-o.y)*16}o.x+=o.u*h;o.y+=o.v*h;o.a+=o.w*h}
+  for(let k=0;k<6;k++){for(const o of O){if(o.x<o.r){o.x=o.r;o.u=Math.abs(o.u)*.3}if(o.x>L()-o.r){o.x=L()-o.r;o.u=-Math.abs(o.u)*.3}if(o.y>H()-o.r){o.y=H()-o.r;if(o.v>0)o.v*=-.2;o.u*=.985;o.w=o.u/o.r}}
+    for(let i=0;i<O.length;i++)for(let j=i+1;j<O.length;j++){const a=O[i],b=O[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,m=a.r+b.r-d;if(m<=0)continue;const X=dx/d,Y=dy/d,ma=a===main?0:.5,mb=b===main?0:.5,q=m/(ma+mb)*.8;a.x-=X*q*ma;a.y-=Y*q*ma;b.x+=X*q*mb;b.y+=Y*q*mb;const s=(b.u-a.u)*X+(b.v-a.v)*Y;if(s<0){a.u+=X*s*.55;a.v+=Y*s*.55;b.u-=X*s*.55;b.v-=Y*s*.55}a.w*=.97;b.w*=.97}}
+  O=O.filter(o=>{if(o!==main&&o.parti&&o.y<-o.r){dit.textContent='« '+o.t+' » est retourné à sa place.';return false}if(o.parti&&o.v>0)o.parti=false;return true})}
+function dessine(){const r=devicePixelRatio||1,W=Math.round(L()*r),h=Math.round(H()*r);if(c.width!==W||c.height!==h){c.width=W;c.height=h}x.setTransform(r,0,0,r,0,0);x.clearRect(0,0,L(),H());x.textAlign='center';x.textBaseline='middle';for(const o of O){x.save();x.translate(o.x,o.y);x.rotate(o.a);x.fillStyle=o.f;x.beginPath();x.arc(0,0,o.r,0,7);x.fill();x.fillStyle='#000';x.font='600 '+Math.min(16,o.r*.42)+'px "Segoe UI",system-ui,sans-serif';x.fillText(o.t,0,0);x.restore()}}
+function image(t){const h=Math.min(.033,(t-av)/1000||.016);av=t;for(let k=0;k<3;k++)pas(h/3);dessine();calme=!main&&O.every(o=>Math.hypot(o.u,o.v)<26&&o.y>0)?calme+1:0;im=la&&calme<40?requestAnimationFrame(image):0}
+function va(){calme=0;if(!im&&la){av=performance.now();im=requestAnimationFrame(image)}}
+const ou=p=>{const q=c.getBoundingClientRect();return[p.clientX-q.left,p.clientY-q.top]};
+c.addEventListener('pointerdown',p=>{const[X,Y]=ou(p);main=O.find(o=>Math.hypot(o.x-X,o.y-Y)<o.r)||null;if(!main)return;main.mx=X;main.my=Y;c.setPointerCapture(p.pointerId);c.style.cursor='grabbing';va()});
+c.addEventListener('pointermove',p=>{if(main)[main.mx,main.my]=ou(p)});
+const lache=()=>{if(!main)return;main.parti=main.v<-600;main=null;c.style.cursor='';va()};
+c.addEventListener('pointerup',lache);c.addEventListener('pointercancel',lache);
+e.querySelector('button').onclick=remplit;addEventListener('resize',()=>{va();dessine()});
+new IntersectionObserver(v=>{la=v[0].isIntersecting;if(la&&!O.length&&dit.textContent.startsWith('Lance'))remplit();else if(la)va()},{threshold:.2}).observe(e)})();
 // Chaque bouton pointe vers la dernière version publiée de son appli ; sinon le lien écrit dans la page sert.
 fetch('https://api.github.com/repos/Soukoumi/AllAppli/releases?per_page=100').then(r=>r.ok?r.json():[]).then(l=>{
   const n=t=>t.split('-v').pop().split('.').map(Number);

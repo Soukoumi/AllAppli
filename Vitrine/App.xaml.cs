@@ -54,6 +54,18 @@ public partial class App : Application
             DesktopIcons.Show(true);
             Save();
         }
+        var resized = new HashSet<WidgetConfig>();
+        // Version 5 : les groupes retrouvent leur taille normale.
+        if (Board.Version < 5)
+        {
+            foreach (var config in Board.Widgets.Where(c => c.Type == "group" && c.Size == "XS"))
+            {
+                config.Size = "M";
+                resized.Add(config);
+            }
+            Board.Version = 5;
+            Save();
+        }
         DesktopPin.BehindIcons = Board.BehindIcons;
         try { StartupService.MigrateOldEntry(); } catch { }
         if (!Board.FirstRunDone)
@@ -69,7 +81,7 @@ public partial class App : Application
             return;
         }
         foreach (var config in Board.Widgets.ToList())
-            if (rearrange) OpenSnapped(config);
+            if (rearrange || resized.Contains(config)) OpenSnapped(config);
             else Open(config);
         Save(); // Masque les raccourcis déjà rangés dans un groupe.
         CreateTray();
@@ -180,10 +192,13 @@ public partial class App : Application
                 Board.HiddenByVitrine.Add(path);
     }
 
+    internal void ReadIcons() => Icons();
+
     // Le dessin de chaque icône de Windows, sans son nom.
     private Dictionary<string, Rect> Icons()
     {
-        if (Store.Capture || DateTime.Now - iconsRead < TimeSpan.FromSeconds(2)) return icons;
+        // Demander les icônes à Windows prend un instant : jamais pendant un déplacement, sinon il saccade.
+        if (Store.Capture || windows.Any(w => w.IsDragging) || DateTime.Now - iconsRead < TimeSpan.FromSeconds(2)) return icons;
         var size = DesktopIcons.IconSize;
         icons = DesktopIcons.Positions().Where(i => !Board.HiddenByVitrine.Contains(i.Key, StringComparer.OrdinalIgnoreCase))
             .ToDictionary(i => i.Key, i => new Rect(i.Value, new Size(size, size)), StringComparer.OrdinalIgnoreCase);
@@ -249,14 +264,14 @@ public partial class App : Application
     // Une ou plusieurs icônes lâchées sur une autre : le groupe prend la place de celle-ci.
     private void GroupIcons(string target, string[] files)
     {
-        var group = new WidgetConfig { Type = "group", Theme = "Verre", Size = "XS" };
+        var group = new WidgetConfig { Type = "group", Theme = "Verre" };
         group.Targets.AddRange(files.Prepend(target).Distinct(StringComparer.OrdinalIgnoreCase));
         if (Icons().TryGetValue(target, out var icon))
-            (group.X, group.Y) = (icon.X + icon.Width / 2 - 37.5 - 18, icon.Y + icon.Height / 2 - 37.5 - 18);
+            (group.X, group.Y) = (icon.X + icon.Width / 2 - 75 - 18, icon.Y + icon.Height / 2 - 75 - 18);
         Board.Widgets.Add(group);
         Save();
         iconsRead = DateTime.MinValue;
-        Open(group);
+        OpenSnapped(group);
     }
 
     // ---------- Groupes d'applis ----------
@@ -294,7 +309,7 @@ public partial class App : Application
         if (target is not null) grid.ShowGhost(null);
         else
         {
-            var spot = FreeSpot(dragged, dragged.Left, dragged.Top);
+            var spot = FreeSpot(dragged, dragged.Left, dragged.Top, Near) ?? dragged.DragStart;
             grid.ShowGhost(CardOf(dragged, spot.X, spot.Y));
         }
     }
@@ -332,13 +347,14 @@ public partial class App : Application
         if (selected is not null) selected.Selected = true;
     }
 
-    internal bool Fits(WidgetWindow window, Rect card)
+    // « before » : la place prise avant d'agrandir. Ce qu'elle recouvrait déjà ne bloque pas.
+    internal bool Fits(WidgetWindow window, Rect card, Rect before)
     {
-        if (!Rect.Inflate(SystemParameters.WorkArea, 1, 1).Contains(card)) return false;
+        if (!Rect.Inflate(SystemParameters.WorkArea, 1, 1).Contains(card) && SystemParameters.WorkArea.Contains(before)) return false;
         var busy = windows.Where(w => w != window && w.IsVisible).Select(w => CardOf(w, w.Left, w.Top));
         if (!Board.BehindIcons) busy = busy.Concat(Icons().Values.Select(i => new Rect(i.X - 8, i.Y, i.Width + 16, i.Height + 30)));
         var inside = card.Width > 4 && card.Height > 4 ? Rect.Inflate(card, -2, -2) : card;
-        return !busy.Any(b => b.IntersectsWith(inside));
+        return !busy.Any(b => b.IntersectsWith(inside) && !b.IntersectsWith(Rect.Inflate(before, -2, -2)));
     }
 
     internal void ShowGhost(Rect card)
@@ -357,7 +373,8 @@ public partial class App : Application
 
     // La place libre la plus proche. Le bord gauche OU droit se cale sur une ligne (pareil en hauteur),
     // ou sur le bord d'un autre widget : comme ça on peut aligner des deux côtés, quelle que soit la taille.
-    private Point FreeSpot(WidgetWindow window, double left, double top)
+    // Renvoie null s'il n'y a rien à moins de « reach » : le widget ne part jamais se poser loin de la souris.
+    private Point? FreeSpot(WidgetWindow window, double left, double top, double reach = double.MaxValue)
     {
         var origin = GridOverlay.Origin;
         var area = SystemParameters.WorkArea;
@@ -378,7 +395,7 @@ public partial class App : Application
         var xs = Stops(card.X, card.Width, origin.X, area.Left, area.Right, cards.Select(c => (c.Left, c.Right)));
         var ys = Stops(card.Y, card.Height, origin.Y, area.Top, area.Bottom, cards.Select(c => (c.Top, c.Bottom)));
         Point? best = null;
-        var distance = double.MaxValue;
+        var distance = reach < double.MaxValue ? reach * reach : reach;
         foreach (var x in xs)
         {
             var dx = Math.Pow(x - card.X, 2);
@@ -392,13 +409,40 @@ public partial class App : Application
                 break;
             }
         }
-        return best ?? new Point(Math.Max(area.Left, Math.Min(card.X, area.Right - card.Width)) - 18, Math.Max(area.Top, Math.Min(card.Y, area.Bottom - card.Height)) - 18);
+        return best;
     }
 
+    private const double Near = 60;
+
+    // Lâché après un déplacement : il se pose s'il y a la place, sinon il revient d'où il vient.
+    internal void Land(WidgetWindow window)
+    {
+        window.UpdateLayout();
+        MoveTo(window, FreeSpot(window, window.Left, window.Top, Near) ?? window.DragStart);
+    }
+
+    internal void KeepInside(WidgetWindow window)
+    {
+        window.UpdateLayout();
+        MoveTo(window, Inside(window));
+    }
+
+    private static Point Inside(WidgetWindow window)
+    {
+        var area = SystemParameters.WorkArea;
+        var card = CardOf(window, window.Left, window.Top);
+        return new Point(Math.Max(area.Left, Math.Min(card.X, area.Right - card.Width)) - 18, Math.Max(area.Top, Math.Min(card.Y, area.Bottom - card.Height)) - 18);
+    }
+
+    // Pour un widget tout neuf : la place libre la plus proche, même loin.
     internal void SnapToGrid(WidgetWindow window)
     {
         window.UpdateLayout();
-        var spot = FreeSpot(window, window.Left, window.Top);
+        MoveTo(window, FreeSpot(window, window.Left, window.Top) ?? Inside(window));
+    }
+
+    private void MoveTo(WidgetWindow window, Point spot)
+    {
         window.Config.X = spot.X;
         window.Config.Y = spot.Y;
         window.Left = spot.X;

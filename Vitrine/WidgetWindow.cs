@@ -64,8 +64,11 @@ public sealed class WidgetWindow : Window
             e.Effects = Host.Dropped(e.Data).Length > 0 ? link : DragDropEffects.None;
             e.Handled = true;
         };
+        DragEnter += (_, e) => { if (Config.Type is "group" or "shortcut" && Host.Dropped(e.Data).Length > 0) Highlight(true); };
+        DragLeave += (_, _) => Highlight(false);
         Drop += (_, e) =>
         {
+            Highlight(false);
             if (Host.Dropped(e.Data) is { Length: > 0 } files) Host.DropFiles(this, files);
             e.Handled = true;
         };
@@ -137,7 +140,7 @@ public sealed class WidgetWindow : Window
         }
         // Une appli lâchée sur une autre appli (ou sur un groupe) crée un groupe, comme sur téléphone.
         if (Config.Type == "shortcut" && Config.Target is not null && Host.TryGroup(this)) return;
-        Host.SnapToGrid(this);
+        Host.Land(this);
     }
 
     private void SetScale(double scale) => Config.Size = Math.Clamp(scale, Widgets.MinScale, Widgets.MaxScale).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
@@ -157,9 +160,14 @@ public sealed class WidgetWindow : Window
             Config.Type == "music" ? [Of("Lecture", "accent"), Of("Flèches", "arrows")] : [Of("Jour", "accent")], Rebuild, Changed).ShowNear(this);
     }
 
+    // D'où part le widget : il y revient s'il n'y a pas la place où on le lâche.
+    internal Point DragStart { get; private set; }
+
     // Vrai si on a appuyé longtemps sans bouger.
     internal bool Drag()
     {
+        DragStart = new Point(Left, Top);
+        Host.ReadIcons();
         var held = false;
         var (x, y) = (Left, Top);
         var press = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
@@ -252,8 +260,9 @@ public sealed class WidgetWindow : Window
         var ratio = (dx * r.Card.Width + dy * r.Card.Height) / (r.Card.Width * r.Card.Width + r.Card.Height * r.Card.Height);
         ratio = Math.Clamp(ratio, Widgets.MinScale / r.Scale, Widgets.MaxScale / r.Scale);
         Rect At(double k) => new(r.Right ? r.Anchor.X : r.Anchor.X - r.Card.Width * k, r.Down ? r.Anchor.Y : r.Anchor.Y - r.Card.Height * k, r.Card.Width * k, r.Card.Height * k);
+        var before = At(1);
         // S'arrête contre les autres widgets, les icônes et le bord de l'écran.
-        while (ratio > 1 && !Host.Fits(this, At(ratio))) ratio = Math.Max(1, ratio - 0.01);
+        while (ratio > 1 && !Host.Fits(this, At(ratio), before)) ratio = Math.Max(1, ratio - 0.01);
         resize = r with { Ratio = ratio };
         // Pendant le geste on étire l'image du widget ; il est redessiné net quand on lâche.
         body.LayoutTransform = new ScaleTransform(ratio, ratio);
@@ -282,9 +291,7 @@ public sealed class WidgetWindow : Window
         Rebuild();
         UpdateLayout();
         Anchor(r.Right, r.Down, r.Anchor);
-        (Config.X, Config.Y) = (Left, Top);
-        if (Host.Fits(this, new Rect(Left + 18, Top + 18, ActualWidth - 36, ActualHeight - 36))) Host.Save();
-        else Host.SnapToGrid(this);
+        Host.KeepInside(this);
     }
 
     // Windows annonce chaque déplacement avant de le faire : on le corrige pour buter contre les widgets.
@@ -316,7 +323,8 @@ public sealed class WidgetWindow : Window
     {
         Host.Save();
         Rebuild();
-        Dispatcher.InvokeAsync(() => Host.SnapToGrid(this), DispatcherPriority.Loaded);
+        // Changer une couleur ou la taille ne déplace pas le widget ; on le garde juste dans l'écran.
+        Dispatcher.InvokeAsync(() => Host.KeepInside(this), DispatcherPriority.Loaded);
     }
 
     private void Option(string key, string value)

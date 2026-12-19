@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AllAppli · les applis à télécharger</title>
+<meta name="description" content="Toutes les applis de Soukoumi pour Windows, à télécharger au même endroit.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23e8598f'/%3E%3Cg fill='%23fff'%3E%3Crect x='7' y='7' width='8' height='8' rx='2.5'/%3E%3Crect x='17' y='7' width='8' height='8' rx='2.5'/%3E%3Crect x='7' y='17' width='8' height='8' rx='2.5'/%3E%3Crect x='17' y='17' width='8' height='8' rx='2.5' opacity='.6'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root{--papier:#f3eff6;--encre:#241b33;--doux:#655a78;--trait:#d9d0e2;--rose:#c8326f;--nuit:#231d38;--ciel:#5b4a8c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--papier);color:var(--encre);font:17px/1.55 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.page{max-width:1080px;margin:0 auto;padding:40px 24px 72px}
+header{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline;justify-content:space-between;margin-bottom:44px}
+header strong{font-size:22px;font-weight:700}
+a{color:var(--rose)}
+h1{font-size:clamp(34px,5.4vw,58px);line-height:1.06;letter-spacing:-.025em;margin:0 0 14px;max-width:15ch;text-wrap:balance}
+.intro{margin:0 0 56px;max-width:52ch;color:var(--doux)}
+.appli{border-top:1px solid var(--trait);padding-top:32px}
+.tete{display:flex;flex-wrap:wrap;gap:20px 32px;align-items:center;justify-content:space-between;margin-bottom:26px}
+.nom{display:flex;gap:16px;align-items:center}
+.nom svg{width:60px;height:60px;flex:none}
+h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
+.nom p{margin:4px 0 0;color:var(--doux)}
+.bouton{display:inline-block;background:var(--rose);color:#fff;text-decoration:none;font-weight:600;padding:14px 24px;border-radius:12px}
+.bouton:hover{background:#a92359}
+.bouton:focus-visible,.w:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--encre);outline-offset:3px}
+.taille{display:block;margin-top:6px;font-size:14px;color:var(--doux);text-align:center}
+.bureau{position:relative;height:400px;border-radius:18px;overflow:hidden;background:linear-gradient(160deg,#8f7cc4,var(--ciel) 55%,#3a2f63);touch-action:pan-y}
+.bureau.bouge{background-image:linear-gradient(#ffffff26 1px,transparent 1px),linear-gradient(90deg,#ffffff26 1px,transparent 1px),linear-gradient(160deg,#8f7cc4,var(--ciel) 55%,#3a2f63);background-size:40px 40px,40px 40px,auto}
+.w{position:absolute;border-radius:22px;background:var(--nuit);color:#fff;cursor:grab;user-select:none;touch-action:none;box-shadow:0 8px 22px #0004;transition:left .16s,top .16s}
+.w.tenu{cursor:grabbing;transition:none;z-index:2}
+.horloge{width:280px;height:120px;padding:16px 24px}
+.horloge b{display:block;font-size:58px;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.horloge span{display:block;margin-top:8px;color:#c9c2dd;font-size:15px}
+.notes{width:200px;height:200px;background:#ffd778;color:#33220a;padding:18px 20px;font-size:16px;line-height:1.75}
+.notes b{display:block;font-size:18px}
+.musique{width:280px;height:80px;display:flex;align-items:center;gap:14px;padding:0 18px}
+.musique i{width:48px;height:48px;border-radius:12px;background:#e8799f;flex:none}
+.musique div{flex:1;line-height:1.3;font-size:15px}.musique small{color:#c9c2dd;font-size:13px}
+.musique svg{width:36px;height:36px;flex:none}
+.aide{margin:10px 0 0;font-size:15px;color:var(--doux)}
+.infos{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px 48px;margin-top:30px}
+.infos h3{font-size:18px;margin:0 0 8px}
+.infos ul,.infos ol{margin:0;padding-left:20px}.infos li{margin:5px 0}
+.suite{margin-top:56px;border-top:1px solid var(--trait);padding-top:24px;color:var(--doux)}
+@media(max-width:640px){.page{padding-top:24px}.bureau{height:480px}.tete .bouton{display:block;text-align:center}.tete>div:last-child{width:100%}}
+@media(prefers-reduced-motion:reduce){.w{transition:none}}
+</style>
+</head>
+<body>
+<div class="page">
+  <header><strong>AllAppli</strong><a href="https://github.com/Soukoumi/AllAppli">Voir le code sur GitHub</a></header>
+  <main>
+    <h1>Des petits plus pour ton PC</h1>
+    <p class="intro">Toutes les applis de Soukoumi sont ici, gratuites et pour Windows. Choisis-en une, télécharge, ouvre.</p>
+
+    <!-- Une appli = un bloc « article ». Pour en ajouter une, copier ce bloc et changer le nom, le texte et le lien. -->
+    <article class="appli" id="vitrine">
+      <div class="tete">
+        <div class="nom">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="v" x2="1" y2="1"><stop stop-color="#ff5f9e"/><stop offset="1" stop-color="#8b7cff"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#v)"/><g fill="#fff"><rect x="7" y="7" width="8" height="8" rx="2.5"/><rect x="17" y="7" width="8" height="8" rx="2.5"/><rect x="7" y="17" width="8" height="8" rx="2.5"/><rect x="17" y="17" width="8" height="8" rx="2.5" opacity=".6"/></g></svg>
+          <div><h2>Vitrine</h2><p>Des widgets sur ton bureau</p></div>
+        </div>
+        <div><a class="bouton" href="https://github.com/Soukoumi/AllAppli/releases/download/Vitrine-v1.0.0/Vitrine.exe">Télécharger Vitrine</a><span class="taille">Windows 10 et 11, environ 80 Mo</span></div>
+      </div>
+
+      <div class="bureau" id="bureau">
+        <div class="w horloge" tabindex="0" aria-label="Widget horloge" data-x="40" data-y="40"><b id="heure">12:00</b><span id="date">&nbsp;</span></div>
+        <div class="w musique" tabindex="0" aria-label="Widget musique" data-x="40" data-y="200"><i></i><div>Ta musique<br><small>en direct</small></div><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="18" fill="#ffc76b"/><path d="M14 11l11 7-11 7z" fill="#231d38"/></svg></div>
+        <div class="w notes" tabindex="0" aria-label="Widget notes" data-x="360" data-y="80"><b>À faire</b>Acheter du pain<br>Ranger le bureau<br>Changer le fond</div>
+      </div>
+      <p class="aide">Essaie : déplace les widgets, ils se rangent dans le quadrillage. C’est pareil sur ton PC.</p>
+
+      <div class="infos">
+        <div>
+          <h3>Ce que tu peux poser</h3>
+          <ul>
+            <li>Images et GIF, horloge, calendrier, notes, musique</li>
+            <li>Raccourcis et groupes d’applis : glisse une appli sur une autre</li>
+            <li>Couleurs, taille, police, coins et image de fond au choix</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Pour l’installer</h3>
+          <ol>
+            <li>Mets <b>Vitrine.exe</b> dans un dossier où il restera.</li>
+            <li>Ouvre-le : les widgets arrivent tout de suite, et reviendront à chaque démarrage du PC.</li>
+            <li>Si Windows affiche un écran bleu, c’est que l’appli n’est pas signée : « Informations complémentaires », puis « Exécuter quand même ».</li>
+          </ol>
+        </div>
+      </div>
+    </article>
+  </main>
+  <p class="suite">Les prochaines applis arriveront sur cette page.</p>
+</div>
+<script>
+const bureau=document.getElementById('bureau'),pas=40,ws=[...bureau.querySelectorAll('.w')];
+function pose(w,x,y){w.dataset.x=x;w.dataset.y=y;w.style.left=x+'px';w.style.top=y+'px'}
+const limite=(v,max)=>Math.max(0,Math.min(v,Math.max(0,max)));
+function libre(w,x,y){
+  const lx=bureau.clientWidth-w.offsetWidth,ly=bureau.clientHeight-w.offsetHeight;let mieux=null,d=1e9;
+  for(let a=0;a<=lx;a+=pas)for(let b=0;b<=ly;b+=pas){
+    const e=(a-x)**2+(b-y)**2;if(e>=d)continue;
+    if(ws.some(o=>o!==w&&a<+o.dataset.x+o.offsetWidth&&a+w.offsetWidth>+o.dataset.x&&b<+o.dataset.y+o.offsetHeight&&b+w.offsetHeight>+o.dataset.y))continue;
+    d=e;mieux=[a,b]}
+  return mieux||[limite(x,lx),limite(y,ly)]}
+function range(){
+  const etroit=bureau.clientWidth<600;
+  const g=Math.max(0,Math.round((bureau.clientWidth-520)/80)*40);
+  const places=etroit?[[0,0],[0,120],[40,240]]:[[g,80],[g,240],[g+320,120]];
+  ws.forEach((w,i)=>pose(w,...places[i]))}
+ws.forEach(w=>{
+  w.addEventListener('pointerdown',e=>{
+    const ox=e.clientX-w.offsetLeft,oy=e.clientY-w.offsetTop;w.setPointerCapture(e.pointerId);w.classList.add('tenu');bureau.classList.add('bouge');
+    const va=m=>{w.style.left=limite(m.clientX-ox,bureau.clientWidth-w.offsetWidth)+'px';w.style.top=limite(m.clientY-oy,bureau.clientHeight-w.offsetHeight)+'px'};
+    const fin=()=>{w.removeEventListener('pointermove',va);w.removeEventListener('pointerup',fin);w.removeEventListener('pointercancel',fin);w.classList.remove('tenu');bureau.classList.remove('bouge');pose(w,...libre(w,parseFloat(w.style.left),parseFloat(w.style.top)))};
+    w.addEventListener('pointermove',va);w.addEventListener('pointerup',fin);w.addEventListener('pointercancel',fin)});
+  w.addEventListener('keydown',e=>{const m={ArrowLeft:[-pas,0],ArrowRight:[pas,0],ArrowUp:[0,-pas],ArrowDown:[0,pas]}[e.key];if(!m)return;e.preventDefault();pose(w,...libre(w,+w.dataset.x+m[0],+w.dataset.y+m[1]))})});
+let large=0;addEventListener('resize',()=>{if(bureau.clientWidth!==large){large=bureau.clientWidth;range()}});large=bureau.clientWidth;range();
+function heure(){const n=new Date(),d=n.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});document.getElementById('heure').textContent=n.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});document.getElementById('date').textContent=d[0].toUpperCase()+d.slice(1)}
+heure();setInterval(heure,5000);
+</script>
+</body>
+</html>

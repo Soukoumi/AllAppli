@@ -1,0 +1,30 @@
+# Fabrique une appli et la met en téléchargement.
+# Pour publier : pousser une étiquette « NomDeLAppli-v1.0.0 » (le nom est celui du dossier).
+name: Publier une appli
+on:
+  push:
+    tags: ['*-v*']
+permissions:
+  contents: write
+jobs:
+  publier:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - name: Fabriquer
+        run: |
+          app="${TAG%-v*}"
+          dotnet publish "$app/$app.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o sortie
+      - name: Mettre en téléchargement
+        run: |
+          app="${TAG%-v*}"
+          gh release create "$TAG" "sortie/$app.exe" --title "$app ${TAG##*-v}" --notes "Pour Windows 10 et 11 (64 bits)."

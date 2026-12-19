@@ -39,6 +39,7 @@ public partial class App : Application
             return;
         }
 
+        StartupService.WaitForDesktop(icons: e.Args.Contains("--autostart"));
         Board = Store.Capture ? new WidgetBoard() : Store.Load();
         // Version 2 : les widgets sont devant les icônes et toujours cliquables, sans raccourci clavier.
         if (Board.Version < 2)
@@ -101,6 +102,7 @@ public partial class App : Application
             iconDrag.Start();
             WatchIconDrag();
         }, System.Windows.Threading.DispatcherPriority.Input));
+        StartupService.Quicken();
         UpdateService.CleanUp();
         if (updated) tray?.ShowBalloonTip(5000, "Vitrine est à jour", "Tu as les dernières nouveautés.", Forms.ToolTipIcon.None);
         else if (Board.AutoUpdate) CheckForUpdate();

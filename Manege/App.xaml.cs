@@ -43,6 +43,7 @@ public partial class App : Application
         // Sans la carte graphique, Manège prend beaucoup moins de mémoire.
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 
+        StartupService.WaitForDesktop();
         config = Config.Load();
         var firstTime = config.Pinned is null;
         config.Pinned ??= Apps.PinnedInWindows();
@@ -58,6 +59,7 @@ public partial class App : Application
         else Ask();
 
         if (Config.Capture) return;
+        StartupService.Quicken();
         UpdateService.CleanUp();
         if (config.AutoUpdate && !updated) CheckForUpdate();
     }

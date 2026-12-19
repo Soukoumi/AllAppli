@@ -55,12 +55,14 @@ internal static class Soi
             try { isNew = single.WaitOne(TimeSpan.FromSeconds(20)); } catch (AbandonedMutexException) { isNew = true; }
         if (!isNew) { bell.Set(); return false; }
         ThreadPool.RegisterWaitForSingleObject(bell, (_, _) => Application.Current?.Dispatcher.BeginInvoke(show), null, Timeout.Infinite, false);
+        StartupService.WaitForDesktop();
         return true;
     }
 
     internal static async void KeepFresh(string[] args, bool wanted)
     {
         if (Capture) return;
+        StartupService.Quicken();
         UpdateService.CleanUp();
         if (wanted && !args.Contains(UpdateService.Argument) && await UpdateService.RunAsync()) Application.Current.Shutdown();
     }

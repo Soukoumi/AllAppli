@@ -11,6 +11,7 @@ internal sealed class Appli
     internal required string Key, Name, Exe;
     internal string? StoreId;
     internal List<int> Pids = [];
+    internal readonly HashSet<string> Exes = new(StringComparer.OrdinalIgnoreCase);
     internal long Memory;
     internal int Links;
     internal bool Windowed;
@@ -71,6 +72,7 @@ internal static class Applis
     {
         var found = new Dictionary<string, Appli>(StringComparer.OrdinalIgnoreCase);
         var links = Links();
+        var all = new Dictionary<int, (string Exe, string? Store, long Memory)>();
         using var me = Process.GetCurrentProcess();
         var session = me.SessionId;
         var windows = Fenetres.Open().Select(Fenetres.ExeOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -78,15 +80,43 @@ internal static class Applis
             using (process)
             {
                 try { if (process.SessionId != session || process.Id == Environment.ProcessId) continue; } catch { continue; }
-                if (Read(process.Id) is not { } p || !Allowed(p.Exe)) continue;
-                var key = Path.GetFileNameWithoutExtension(p.Exe);
-                if (!found.TryGetValue(key, out var app)) found[key] = app = new Appli { Key = key, Name = NameOf(p.Exe), Exe = p.Exe, StoreId = p.Store };
-                app.Pids.Add(process.Id);
-                app.Memory += p.Memory;
-                app.Links += links.GetValueOrDefault(process.Id);
-                app.Windowed |= windows.Contains(p.Exe);
+                if (Read(process.Id) is not { } p || !Allowed(p.Exe) || !Reachable(process.Id)) continue;
+                all[process.Id] = p;
             }
+        var parents = Parents();
+        foreach (var (pid, mine) in all)
+        {
+            // Une aide lancée par une appli compte avec elle.
+            var (head, p) = (pid, mine);
+            for (var i = 0; i < 6 && parents.TryGetValue(head, out var up) && up != head && all.TryGetValue(up, out var above); i++) (head, p) = (up, above);
+            var key = Path.GetFileNameWithoutExtension(p.Exe);
+            if (!found.TryGetValue(key, out var app)) found[key] = app = new Appli { Key = key, Name = NameOf(p.Exe), Exe = p.Exe, StoreId = p.Store };
+            app.Pids.Add(pid);
+            app.Exes.Add(mine.Exe);
+            app.Memory += mine.Memory;
+            app.Links += links.GetValueOrDefault(pid);
+            app.Windowed |= windows.Contains(mine.Exe);
+        }
         return [.. found.Values.Where(a => a.Windowed || a.Memory > 120_000_000 || a.Links > 0)];
+    }
+
+    // Une appli lancée en administrateur ne nous obéit pas : on ne la propose pas.
+    private static bool Reachable(int pid)
+    {
+        var process = OpenProcess(1, false, pid);
+        if (process == IntPtr.Zero) return false;
+        CloseHandle(process);
+        return true;
+    }
+
+    internal static Dictionary<int, int> Parents()
+    {
+        var map = new Dictionary<int, int>();
+        var list = CreateToolhelp32Snapshot(2, 0);
+        var entry = new Entry { Size = Marshal.SizeOf<Entry>() };
+        for (var ok = Process32First(list, ref entry); ok; ok = Process32Next(list, ref entry)) map[entry.Pid] = entry.Parent;
+        CloseHandle(list);
+        return map;
     }
 
     private static string NameOf(string exe)
@@ -153,9 +183,8 @@ internal static class Applis
 
     internal enum Result { Closed, Hidden, Kept }
 
-    private static bool Same(string? exe, Appli app) => string.Equals(Path.GetFileNameWithoutExtension(exe), app.Key, StringComparison.OrdinalIgnoreCase);
-    private static List<int> Left(Appli app) => app.Pids.FindAll(pid => Same(Read(pid)?.Exe, app));
-    private static List<IntPtr> WindowsOf(Appli app) => Fenetres.Open().FindAll(w => Same(Fenetres.ExeOf(w), app));
+    private static List<int> Left(Appli app) => app.Pids.FindAll(pid => Read(pid) is { } p && app.Exes.Contains(p.Exe));
+    private static List<IntPtr> WindowsOf(Appli app) => Fenetres.Open().FindAll(w => app.Pids.Contains((int)Fenetres.PidOf(w)));
 
     private static async Task<bool> Until(Func<bool> done, int ms)
     {
@@ -171,45 +200,46 @@ internal static class Applis
     // asks : prévenu si l'appli attend une réponse, par exemple pour enregistrer.
     internal static async Task<Result> Close(Appli app, Action asks, int patience = 20_000)
     {
-        var had = false;
-        // Un navigateur retient tous ses onglets quand on lui dit que la session se termine, pas quand on ferme ses fenêtres une à une.
-        if (!Browsers.Contains(app.Key))
+        var windows = WindowsOf(app);
+        // Un navigateur à plusieurs fenêtres les retient toutes quand la session se termine, pas quand on les ferme une à une.
+        if (!Browsers.Contains(app.Key) || windows.Count < 2)
         {
-            var windows = WindowsOf(app);
-            had = windows.Count > 0;
             windows.ForEach(Fenetres.Close);
-            if (had && !await Until(() => WindowsOf(app).Count == 0, 2500))
+            if (windows.Count > 0 && !await Until(() => WindowsOf(app).Count == 0, 2500))
             {
                 asks();
                 if (!await Until(() => WindowsOf(app).Count == 0, patience)) return Result.Kept;
             }
-            if (await Until(() => Left(app).Count == 0, had ? 1500 : 0)) return Result.Closed;
+            if (await Until(() => Left(app).Count == 0, windows.Count > 0 ? 1500 : 0)) return Result.Closed;
         }
-        // Elle reste cachée près de l'horloge : on lui demande de s'arrêter comme quand Windows s'éteint. Elle peut refuser.
-        var left = Left(app);
-        await Task.Run(() => EndSession(left));
-        if (await Until(() => Left(app).Count == 0, 4000)) return Result.Closed;
-        return had ? Result.Hidden : Result.Kept;
+        // Elle tourne encore, souvent près de l'horloge : on fait comme Windows quand il s'éteint. Il demande, l'appli peut dire non, et ce qui reste après un oui est arrêté.
+        if (!await Task.Run(() => EndSession(app))) return WindowsOf(app).Count > 0 ? Result.Kept : Result.Hidden;
+        if (await Until(() => Left(app).Count == 0, 3000)) return Result.Closed;
+        if (WindowsOf(app).Count > 0) return Result.Kept;
+        foreach (var pid in Left(app))
+        {
+            var process = OpenProcess(1, false, pid);
+            if (process == IntPtr.Zero) continue;
+            TerminateProcess(process, 0);
+            CloseHandle(process);
+        }
+        return await Until(() => Left(app).Count == 0, 3000) ? Result.Closed : Result.Hidden;
     }
 
-    private static void EndSession(List<int> pids)
+    // Faux si l'appli refuse ou ne répond pas.
+    private static bool EndSession(Appli app)
     {
-        var key = new StringBuilder(64);
-        if (RmStartSession(out var session, 0, key) != 0) return;
-        try
+        var all = new List<IntPtr>();
+        EnumWindows((hwnd, _) =>
         {
-            var list = new List<Unique>();
-            foreach (var pid in pids)
-                try
-                {
-                    using var p = Process.GetProcessById(pid);
-                    var t = p.StartTime.ToFileTime();
-                    list.Add(new Unique { Pid = pid, Low = (uint)t, High = (uint)(t >> 32) });
-                }
-                catch { }
-            if (list.Count > 0 && RmRegisterResources(session, 0, null, (uint)list.Count, [.. list], 0, null) == 0) RmShutdown(session, 0, IntPtr.Zero);
-        }
-        finally { RmEndSession(session); }
+            GetWindowThreadProcessId(hwnd, out var pid);
+            if (app.Pids.Contains(pid)) all.Add(hwnd);
+            return true;
+        }, IntPtr.Zero);
+        foreach (var w in all)
+            if (IsWindow(w) && (SendMessageTimeout(w, 0x11, 0, 0, 2, 4000, out var yes) == 0 ? IsWindow(w) : yes == 0)) return false;
+        foreach (var w in all) SendMessageTimeout(w, 0x16, 1, 0, 2, 4000, out _);
+        return true;
     }
 
     internal static bool Reopen(Fermee app)
@@ -248,7 +278,15 @@ internal static class Applis
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct Throttle { public uint Version, Mask, State; }
-    [StructLayout(LayoutKind.Sequential)] private struct Unique { public int Pid; public uint Low, High; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct Entry
+    {
+        public int Size, Usage, Pid;
+        public nint Heap;
+        public int Module, Threads, Parent, Priority, Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string File;
+    }
+    private delegate bool EnumProc(IntPtr hwnd, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] private struct Memory { public int Size, Faults; public nuint PeakSet, Set, QuotaPeakPaged, QuotaPaged, QuotaPeakNon, QuotaNon, Pagefile, PeakPagefile, Private, PrivateSet; public ulong Shared; }
     [DllImport("kernel32.dll")] private static extern bool K32GetProcessMemoryInfo(IntPtr process, ref Memory memory, int size);
     [DllImport("kernel32.dll")] private static extern bool SetProcessInformation(IntPtr process, int kind, ref Throttle state, int size);
@@ -257,8 +295,12 @@ internal static class Applis
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref int length);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern int GetApplicationUserModelId(IntPtr process, ref int length, StringBuilder id);
     [DllImport("iphlpapi.dll")] private static extern int GetExtendedTcpTable(IntPtr table, ref int size, bool sort, int family, int kind, int reserved);
-    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] private static extern int RmStartSession(out uint session, int flags, StringBuilder key);
-    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] private static extern int RmRegisterResources(uint session, uint files, string[]? names, uint apps, Unique[] list, uint services, string[]? serviceNames);
-    [DllImport("rstrtmgr.dll")] private static extern int RmShutdown(uint session, int flags, IntPtr progress);
-    [DllImport("rstrtmgr.dll")] private static extern int RmEndSession(uint session);
+    [DllImport("kernel32.dll")] private static extern bool TerminateProcess(IntPtr process, uint code);
+    [DllImport("kernel32.dll")] private static extern IntPtr CreateToolhelp32Snapshot(uint flags, int pid);
+    [DllImport("kernel32.dll", EntryPoint = "Process32FirstW", CharSet = CharSet.Unicode)] private static extern bool Process32First(IntPtr list, ref Entry entry);
+    [DllImport("kernel32.dll", EntryPoint = "Process32NextW", CharSet = CharSet.Unicode)] private static extern bool Process32Next(IntPtr list, ref Entry entry);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern int GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] private static extern nint SendMessageTimeout(IntPtr hwnd, uint message, nint w, nint l, uint flags, uint ms, out nint result);
 }

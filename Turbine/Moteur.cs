@@ -99,16 +99,16 @@ internal sealed class Moteur
         if (mode == Mode.Calme)
         {
             if (Pc.Power is { } power && power != Pc.Soft)
-                list.Add(new Coupe { Id = "puissance", Name = "Puissance", Value = "plus douce", Weight = 3, Do = s => { s.Power = power; Put(s); if (!Pc.SetPower(Pc.Soft)) s.Power = null; } });
+                list.Add(new Coupe { Id = "puissance", Name = "Puissance", Value = "baisse", Weight = 3, Do = s => { s.Power = power; Put(s); if (!Pc.SetPower(Pc.Soft)) s.Power = null; } });
             if (Pc.Hertz is > 65 and var hertz)
-                list.Add(new Coupe { Id = "images", Name = $"{hertz} images/s", Value = "vers 60", Weight = 2, Do = s => { s.Hertz = hertz; Put(s); if (!Pc.SetHertz(60)) s.Hertz = null; } });
+                list.Add(new Coupe { Id = "images", Name = $"{hertz} images/s", Value = "baisse à 60", Weight = 2, Do = s => { s.Hertz = hertz; Put(s); if (!Pc.SetHertz(60)) s.Hertz = null; } });
             if (Pc.Light is > 45 and var light)
-                list.Add(new Coupe { Id = "lumiere", Name = "Lumière", Value = "vers 40 %", Weight = 2, Do = s => { s.Light = light; Put(s); if (!Pc.SetLight(40)) s.Light = null; } });
+                list.Add(new Coupe { Id = "eclairage", Name = "Lumière", Value = "baisse à 40 %", Weight = 2, Do = s => { s.Light = light; Put(s); if (!Pc.SetLight(40)) s.Light = null; } });
         }
         else
         {
             if (mode == Mode.Connexion && Pc.FreeWifi is { } wifi)
-                list.Add(new Coupe { Id = "windows", Name = "Mises à jour", Value = "de Windows", Weight = 9, Do = s => { s.Wifi = wifi; Put(s); if (!Pc.LimitWifi(wifi, true)) s.Wifi = null; } });
+                list.Add(new Coupe { Id = "windows", Name = "Mises à jour", Value = "en pause", Weight = 9, Do = s => { s.Wifi = wifi; Put(s); if (!Pc.LimitWifi(wifi, true)) s.Wifi = null; } });
             var apps = Applis.Open().Where(a => mode == Mode.Jeu ? a.Memory > 60_000_000 || Soi.Capture : a.Links > 0 || Soi.Capture);
             foreach (var app in apps.OrderByDescending(a => mode == Mode.Jeu ? a.Memory : a.Links).Take(7 - list.Count))
                 list.Add(new Coupe

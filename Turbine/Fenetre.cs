@@ -200,8 +200,18 @@ internal sealed class Fenetre : Window
             : Stage == Step.Travail ? "Un instant" : Shown switch { Mode.Jeu => "de mémoire libre", Mode.Connexion => "de ping", _ => unit == "GHz" ? "de vitesse du processeur" : "consommés par le PC" });
         if (special is null && Stage == Step.Actif && Shown == Mode.Jeu && motor.Now?.Power is not null) words += "\nPuissance à fond";
         if (special is null && Stage == Step.Repos && bands.Count == 0 && Shown == Mode.Calme && Pc.Power == Pc.Soft && has) words += "\nTon PC est déjà au plus calme";
-        if (special is null && Stage == Step.Repos && bands.Count > 0 && !bands.Exists(b => b.What.Cut)) words += "\nClique sur ce que tu veux couper";
+        if (special is null && Stage == Step.Repos && bands.Count > 0) words += "\n" + Promise();
         view.InvalidateVisual();
+    }
+
+    // Ce que le bouton va faire, en une phrase.
+    private string Promise()
+    {
+        var apps = bands.FindAll(b => b.What is { Cut: true, App: not null }).ConvertAll(b => b.What.Name);
+        var own = bands.FindAll(b => b.What is { Cut: true, App: null }).ConvertAll(b => b.What.Id switch { "windows" => "met les mises à jour en pause", "puissance" => "baisse la puissance", "images" => "baisse les images/s", _ => "baisse la lumière" });
+        if (apps.Count > 0) own.Insert(0, "ferme " + (apps.Count > 2 ? $"{apps.Count} applis" : string.Join(" et ", apps)));
+        if (own.Count == 0) return Shown == Mode.Calme ? "Clique sur une bande pour la baisser" : "Clique sur une appli pour la fermer";
+        return "Booster " + (own.Count == 1 ? own[0] : string.Join(", ", own.Take(own.Count - 1)) + " et " + own[^1]);
     }
 
     internal void Toggle(int i)
@@ -439,7 +449,7 @@ internal sealed class Fenetre : Window
             else if (b.Sign is { } sign) { var t = Text(sign, side * 0.8, ink, 400, Signs); dc.DrawText(t, new Point(At(50) - t.Width / 2, 50 - t.Height / 2)); }
             var name = Text(b.What.Name, 21, ink, 600);
             (name.MaxTextWidth, name.MaxLineCount, name.Trimming) = (200, 1, TextTrimming.CharacterEllipsis);
-            var value = Text(b.What.Cut || o2(b) ? b.What.Value : "gardé", 14, ink, 400);
+            var value = Text(o2(b) ? b.What.App is null ? b.What.Cut ? b.What.Value : "inchangé" : "gardé" : !b.What.Cut ? b.What.App is null ? "inchangé" : "gardé" : b.What.App is null ? b.What.Value : "à fermer, " + b.What.Value, 14, ink, 400);
             // Les mots montent le long de la bande.
             dc.PushTransform(new TranslateTransform(Math.Max(15, At(H - 26)), H - 26));
             dc.PushTransform(new RotateTransform(-90 + 8));
@@ -475,7 +485,7 @@ internal sealed class Fenetre : Window
             foreach (var (line, i) in o.words.Split('\n').Select((l, i) => (l, i)))
             {
                 var text = Text(line, 17, Brushes.White, i == 0 ? 600 : 400);
-                (text.MaxTextWidth, text.MaxLineCount, text.Trimming) = (Math.Max(60, room), 2, TextTrimming.CharacterEllipsis);
+                (text.MaxTextWidth, text.MaxLineCount, text.Trimming) = (Math.Max(60, room), 3, TextTrimming.CharacterEllipsis);
                 dc.DrawText(text, new Point(left, y));
                 y += text.Height + 2;
             }

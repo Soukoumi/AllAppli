@@ -36,7 +36,7 @@ internal static class Fenetres
     }
 
     // Les applis du Store sont dans une fenêtre tenue par un autre programme : on cherche la vraie à l'intérieur.
-    internal static string? ExeOf(IntPtr hwnd)
+    internal static uint PidOf(IntPtr hwnd)
     {
         GetWindowThreadProcessId(hwnd, out var pid);
         if (ClassOf(hwnd) == "ApplicationFrameWindow")
@@ -50,7 +50,12 @@ internal static class Fenetres
                 return false;
             }, IntPtr.Zero);
         }
-        var process = OpenProcess(0x1000, false, pid);
+        return pid;
+    }
+
+    internal static string? ExeOf(IntPtr hwnd)
+    {
+        var process = OpenProcess(0x1000, false, PidOf(hwnd));
         if (process == IntPtr.Zero) return null;
         try
         {

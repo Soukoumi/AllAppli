@@ -45,4 +45,6 @@ public sealed class WidgetBoard
     public bool AutoUpdate { get; set; } = true;
     // Raccourcis du bureau rangés dans un groupe, donc masqués par Vitrine. À remettre quand ils en sortent.
     public List<string> HiddenByVitrine { get; set; } = [];
+    // Où était chaque appli sur le bureau avant d'entrer dans un groupe.
+    public Dictionary<string, double[]> IconPlaces { get; set; } = [];
 }

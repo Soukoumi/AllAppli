@@ -117,7 +117,16 @@ public partial class App : Application
         if (tray is not null) { tray.Visible = false; tray.Dispose(); }
         hotkey?.Dispose();
         // Sans Vitrine, plus de groupes : les raccourcis rangés dedans reviennent sur le bureau.
-        if (!sessionEnding && !Store.Capture) foreach (var path in Board.HiddenByVitrine) DesktopIcons.SetHidden(path, false);
+        if (!sessionEnding && !Store.Capture) 
+        {
+            foreach (var path in Board.HiddenByVitrine) DesktopIcons.SetHidden(path, false);
+            var places = PlacesOf(Board.HiddenByVitrine);
+            for (var tries = 0; tries < 10 && places.Count > 0; tries++)
+            {
+                Thread.Sleep(200);
+                places = PlacesOf(DesktopIcons.Place(places));
+            }
+        }
         base.OnExit(e);
     }
 
@@ -188,10 +197,36 @@ public partial class App : Application
         if (Store.Capture) return;
         var grouped = Board.Widgets.Where(c => c.Type == "group").SelectMany(c => c.Targets)
             .Where(DesktopIcons.IsDesktopShortcut).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        Board.HiddenByVitrine.RemoveAll(path => !grouped.Contains(path) && DesktopIcons.SetHidden(path, false));
+        var entering = grouped.Where(path => !DesktopIcons.IsHidden(path)).ToList();
+        if (entering.Count > 0)
+        {
+            var places = DesktopIcons.Positions();
+            foreach (var path in entering)
+                if (places.TryGetValue(path, out var at)) Board.IconPlaces[path] = [at.X, at.Y];
+        }
+        var leaving = Board.HiddenByVitrine.Where(path => !grouped.Contains(path) && DesktopIcons.SetHidden(path, false)).ToList();
+        Board.HiddenByVitrine.RemoveAll(leaving.Contains);
+        if (leaving.Count > 0) _ = PutBackAsync(leaving);
         foreach (var path in grouped)
             if (DesktopIcons.SetHidden(path, true) && !Board.HiddenByVitrine.Contains(path, StringComparer.OrdinalIgnoreCase))
                 Board.HiddenByVitrine.Add(path);
+    }
+
+    private Dictionary<string, double[]> PlacesOf(IEnumerable<string> paths) =>
+        paths.Where(Board.IconPlaces.ContainsKey).ToDictionary(p => p, p => Board.IconPlaces[p], StringComparer.OrdinalIgnoreCase);
+
+    // Windows met un instant à réafficher les icônes : on attend qu'elles soient là pour les replacer.
+    private async Task PutBackAsync(List<string> paths)
+    {
+        var places = PlacesOf(paths);
+        for (var tries = 0; tries < 20 && places.Count > 0; tries++)
+        {
+            await Task.Delay(250);
+            foreach (var back in places.Keys.Where(p => Board.HiddenByVitrine.Contains(p)).ToList()) places.Remove(back); // Déjà regroupée.
+            if (places.Count == 0) break;
+            places = PlacesOf(DesktopIcons.Place(places).Where(places.ContainsKey));
+        }
+        iconsRead = DateTime.MinValue;
     }
 
     internal void ReadIcons() => Icons();

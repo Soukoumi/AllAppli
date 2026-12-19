@@ -97,15 +97,7 @@ internal static class DesktopIcons
         var result = new Dictionary<string, System.Windows.Point>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
-            object location = 0, root = Type.Missing;
-            int hwnd = 0;
-            object desktop = shell.Windows().FindWindowSW(ref location, ref root, 8, ref hwnd, 1);
-            var service = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");
-            var browserId = typeof(IShellBrowser).GUID;
-            ((IServiceProvider)desktop).QueryService(ref service, ref browserId, out var browser);
-            ((IShellBrowser)browser).QueryActiveShellView(out var active);
-            var view = (IFolderView)active;
+            var view = View();
             var list = IconList();
             var dpi = GetDpiForWindow(list) / 96.0;
             view.ItemCount(2, out var count);
@@ -127,7 +119,77 @@ internal static class DesktopIcons
         return result;
     }
 
+    internal static bool IsHidden(string path)
+    {
+        try { return File.GetAttributes(path).HasFlag(FileAttributes.Hidden | FileAttributes.System); }
+        catch { return false; }
+    }
+
+    // Remet chaque icône où elle était, ou juste à côté si une autre a pris la place.
+    // Renvoie celles que Windows n'affiche pas encore.
+    internal static List<string> Place(IReadOnlyDictionary<string, double[]> places)
+    {
+        var missing = places.Keys.ToList();
+        try
+        {
+            var view = View();
+            var list = IconList();
+            var dpi = GetDpiForWindow(list) / 96.0;
+            view.GetSpacing(out var step);
+            view.ItemCount(2, out var count);
+            var items = new List<(IntPtr Pidl, string Name, NativePoint At)>();
+            try
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    view.Item(i, out var pidl);
+                    items.Add((pidl, "", default));
+                    view.GetItemPosition(pidl, out var at);
+                    SHGetNameFromIDList(pidl, 0x80028000, out var name);
+                    items[^1] = (pidl, name, at);
+                }
+                var taken = items.Where(i => !places.ContainsKey(i.Name)).Select(i => i.At).ToList();
+                GetClientRect(list, out var area);
+                foreach (var (pidl, name, _) in items)
+                {
+                    if (!places.TryGetValue(name, out var place)) continue;
+                    var wanted = new NativePoint { X = (int)Math.Round(place[0] * dpi), Y = (int)Math.Round(place[1] * dpi) };
+                    ScreenToClient(list, ref wanted);
+                    var spot = (from dx in Enumerable.Range(-12, 25)
+                                from dy in Enumerable.Range(-12, 25)
+                                let p = new NativePoint { X = wanted.X + dx * step.X, Y = wanted.Y + dy * step.Y }
+                                where dx == 0 && dy == 0 || p.X >= 0 && p.Y >= 0 && p.X + step.X <= area.Right && p.Y + step.Y <= area.Bottom
+                                where !taken.Any(t => Math.Abs(t.X - p.X) < step.X * 0.6 && Math.Abs(t.Y - p.Y) < step.Y * 0.6)
+                                orderby Math.Pow(p.X - wanted.X, 2) + Math.Pow(p.Y - wanted.Y, 2)
+                                select p).Append(wanted).First();
+                    taken.Add(spot);
+                    view.SelectAndPositionItems(1, [pidl], [spot], 0x80);
+                    missing.Remove(missing.First(m => m.Equals(name, StringComparison.OrdinalIgnoreCase)));
+                }
+            }
+            finally { foreach (var item in items) Marshal.FreeCoTaskMem(item.Pidl); }
+        }
+        catch { }
+        return missing;
+    }
+
+    private static IFolderView View()
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+        object location = 0, root = Type.Missing;
+        int hwnd = 0;
+        object desktop = shell.Windows().FindWindowSW(ref location, ref root, 8, ref hwnd, 1);
+        var service = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");
+        var browserId = typeof(IShellBrowser).GUID;
+        ((IServiceProvider)desktop).QueryService(ref service, ref browserId, out var browser);
+        ((IShellBrowser)browser).QueryActiveShellView(out var active);
+        return (IFolderView)active;
+    }
+
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd, ref NativePoint point);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
 
     [ComImport, Guid("6d5140c1-7436-11ce-8034-00aa006009fa"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IServiceProvider
@@ -152,6 +214,9 @@ internal static class DesktopIcons
         void ItemCount(uint flags, out int count);
         void Items(); void GetSelectionMarkedItem(); void GetFocusedItem();
         void GetItemPosition(IntPtr pidl, out NativePoint point);
+        void GetSpacing(out NativePoint step);
+        void GetDefaultSpacing(); void GetAutoArrange(); void SelectItem();
+        void SelectAndPositionItems(uint count, [MarshalAs(UnmanagedType.LPArray)] IntPtr[] pidls, [MarshalAs(UnmanagedType.LPArray)] NativePoint[] points, uint flags);
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)] private static extern void SHGetNameFromIDList(IntPtr pidl, uint form, [MarshalAs(UnmanagedType.LPWStr)] out string name);

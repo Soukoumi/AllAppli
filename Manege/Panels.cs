@@ -290,6 +290,21 @@ internal sealed class QuickPanel : Panel2
     private readonly (Border Tile, TextBlock Name, TextBlock State) wifi, blue;
     private readonly TextBlock battery = Say("", 13, color: Dim);
     private Radio? wifiRadio, blueRadio;
+    private readonly StackPanel mixer = new();
+    private readonly ScrollViewer mixerScroll;
+    private readonly System.Windows.Threading.DispatcherTimer watch = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly Dictionary<string, MixRow> rows = new(StringComparer.OrdinalIgnoreCase);
+
+    // Une appli dans la liste des sons.
+    private sealed class MixRow
+    {
+        internal required AppSound App;
+        internal required Slide Slide;
+        internal required Image Icon;
+        internal required TextBlock Loud;
+        internal required string Name;
+        internal required DockPanel Line;
+    }
 
     internal QuickPanel(App owner) : base(owner, 372, 1)
     {
@@ -314,7 +329,15 @@ internal sealed class QuickPanel : Panel2
         sun.Width = 20; sun.Margin = new Thickness(0, 0, 18, 0);
         sun.TextAlignment = TextAlignment.Center;
         brightRow = Row((sun, Dock.Left), (light, Dock.Right), (bright, Dock.Left));
-        brightRow.Margin = new Thickness(0, 4, 0, 0);
+        brightRow.Margin = new Thickness(0, 10, 0, 0);
+
+        mixerScroll = new ScrollViewer { Content = mixer, MaxHeight = 190, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(0, 6, 0, 0) };
+        watch.Tick += (_, _) =>
+        {
+            if (!Open) { watch.Stop(); return; }
+            if (Status.Volume is { } v) { volume.At = v.Level; if (!volume.IsMouseCaptured) ShowVolume(v.Level, v.Mute); }
+            ShowMixer();
+        };
 
         wifi = Tile("\uE701", "Wi-Fi", () => Switch(wifiRadio), "ms-settings:network-wifi");
         blue = Tile("\uE702", "Bluetooth", () => Switch(blueRadio), "ms-settings:bluetooth");
@@ -327,7 +350,7 @@ internal sealed class QuickPanel : Panel2
         var foot = Row((more, Dock.Right), (battery, Dock.Left));
         foot.Margin = new Thickness(0, 10, 0, 0);
         var all = new StackPanel();
-        foreach (var part in new UIElement[] { music, Row((mute, Dock.Left), (loud, Dock.Right), (volume, Dock.Left)), brightRow, tiles, foot }) all.Children.Add(part);
+        foreach (var part in new UIElement[] { music, Row((mute, Dock.Left), (loud, Dock.Right), (volume, Dock.Left)), mixerScroll, brightRow, tiles, foot }) all.Children.Add(part);
         Fill(all);
     }
 
@@ -371,9 +394,58 @@ internal sealed class QuickPanel : Panel2
         (volume.Color, bright.Color) = (brush, brush);
         if (Status.Volume is { } v) { volume.At = v.Level; ShowVolume(v.Level, v.Mute); }
         battery.Text = Status.Battery is { } p ? p.Charging ? $"Batterie {p.Percent} %, branchée" : $"Batterie {p.Percent} %" : "Branché sur secteur";
+        foreach (var row in rows.Values) row.Slide.Color = brush;
+        ShowMixer();
+        mixerScroll.ScrollToTop();
+        watch.Start();
         ShowRadios();
         ShowMusic();
         ShowLight();
+    }
+
+    // Les applis qui ont du son, rangées par nom pour que rien ne saute sous la souris. Les sons de Windows à la fin.
+    private void ShowMixer()
+    {
+        if (rows.Values.Any(r => r.Slide.IsMouseCaptured)) return;
+        var now = new Dictionary<string, AppSound>(StringComparer.OrdinalIgnoreCase);
+        foreach (var app in Mixer.Read()) now[app.Owner is { } o ? o.AppId ?? o.Exe : ""] = app;
+        var changed = false;
+        foreach (var gone in rows.Keys.Where(k => !now.ContainsKey(k)).ToList()) changed |= rows.Remove(gone);
+        foreach (var (key, app) in now)
+        {
+            if (rows.TryGetValue(key, out var row)) row.App = app;
+            else { rows[key] = row = NewRow(app); changed = true; }
+            try { ShowLoud(row, app.Level, app.Mute); } catch { }
+        }
+        if (!changed) return;
+        mixer.Children.Clear();
+        foreach (var row in rows.OrderBy(r => r.Key.Length == 0).ThenBy(r => r.Value.Name, StringComparer.CurrentCultureIgnoreCase)) mixer.Children.Add(row.Value.Line);
+        mixerScroll.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private MixRow NewRow(AppSound app)
+    {
+        var known = app.Owner is { } owner ? Owner2.Describe(owner) : null;
+        var name = known?.Name ?? "Windows";
+        var icon = Picture(known?.Icon ?? ImageService.ShellIcon(Path.Combine(Environment.SystemDirectory, "SndVol.exe"), 64), 20);
+        var (label, loud) = (Say(name, 13), Say("", 13, color: Dim));
+        (label.Width, label.Margin, label.ToolTip) = (92, new Thickness(0, 0, 10, 0), name);
+        (loud.Width, loud.TextAlignment) = (46, TextAlignment.Right);
+        MixRow row = null!;
+        var slide = new Slide(v => { row.App.Set(v); ShowLoud(row, v, false); }) { Color = volume.Color };
+        var key = Key2(icon, () =>
+        {
+            try { var mute = !row.App.Mute; row.App.SetMute(mute); ShowLoud(row, row.App.Level, mute); } catch { }
+        }, "Couper ou remettre " + name);
+        (key.Width, key.Padding, key.Margin) = (40, new Thickness(0, 7, 0, 7), new Thickness(-10, 0, 6, 0));
+        return row = new MixRow { App = app, Slide = slide, Icon = icon, Loud = loud, Name = name, Line = Row((key, Dock.Left), (label, Dock.Left), (loud, Dock.Right), (slide, Dock.Left)) };
+    }
+
+    private static void ShowLoud(MixRow row, double level, bool mute)
+    {
+        row.Slide.At = level;
+        row.Icon.Opacity = row.Slide.Opacity = mute ? 0.35 : 1;
+        row.Loud.Text = mute ? "Coupé" : $"{Math.Round(level * 100)} %";
     }
 
     private async void ShowLight()

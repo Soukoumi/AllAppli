@@ -31,6 +31,11 @@ public partial class App : Application
     internal BarView View => view;
     internal Config Settings => config;
 
+    // Le nom et le logo d'une appli : ceux de la barre si elle y est.
+    private readonly Dictionary<string, AppEntry> described = new(StringComparer.OrdinalIgnoreCase);
+    internal AppEntry Describe(Windows32.Owner owner) => apps.Find(a => a.Owns(owner))
+        ?? (described.TryGetValue(owner.Exe, out var known) ? known : described[owner.Exe] = Apps.FromOwner(owner));
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);

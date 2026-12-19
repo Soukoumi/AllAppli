@@ -37,6 +37,23 @@ internal sealed class Sound
         return result;
     }
 
+    // La même fonction, sur chaque sortie branchée.
+    internal static List<object> ActivateAll(Guid what)
+    {
+        var all = new List<object>();
+        ((IMMDeviceEnumerator)new MMDeviceEnumerator()).EnumAudioEndpoints(0, 1, out var devices);
+        devices.GetCount(out var count);
+        for (var i = 0; i < count; i++)
+            try
+            {
+                devices.Item(i, out var device);
+                device.Activate(ref what, 23, IntPtr.Zero, out var result);
+                all.Add(result);
+            }
+            catch { }
+        return all;
+    }
+
     private void Silence()
     {
         playing = false;
@@ -197,8 +214,15 @@ internal sealed class Sound
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator
     {
-        void EnumAudioEndpoints();
+        void EnumAudioEndpoints(int flow, int states, out IMMDeviceCollection devices);
         void GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+    }
+
+    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMDeviceCollection
+    {
+        void GetCount(out int count);
+        void Item(int index, out IMMDevice device);
     }
 
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

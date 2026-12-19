@@ -66,6 +66,8 @@ internal static class Windows32
         finally { CloseHandle(process); }
     }
 
+    internal static Owner? OwnerOf(uint pid) => Read(pid);
+
     internal static string? PathOf(uint pid) => Read(pid)?.Exe;
 
     internal static string TitleOf(IntPtr hwnd)

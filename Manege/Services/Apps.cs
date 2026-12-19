@@ -73,7 +73,7 @@ internal static class Apps
 
     private static string ExplorerPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
-    private static AppEntry FromOwner(Windows32.Owner owner)
+    internal static AppEntry FromOwner(Windows32.Owner owner)
     {
         var launch = owner.AppId is { } id ? StorePrefix + id : owner.Exe;
         var name = owner.AppId is not null ? NameOf(launch) : null;

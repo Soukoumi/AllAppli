@@ -143,7 +143,7 @@ public sealed class WidgetWindow : Window
         Host.Land(this);
     }
 
-    private void SetScale(double scale) => Config.Size = Math.Clamp(scale, Widgets.MinScale, Widgets.MaxScale).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+    private void SetScale(double scale) => Config.Size = Math.Clamp(scale, Widgets.MinScale, Widgets.MaxScale).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
 
     private void AskCrop() => SliderDialog.Show("Recadrer l’image",
     [
@@ -247,8 +247,11 @@ public sealed class WidgetWindow : Window
     // Le coin opposé ne bouge pas.
     private (bool Right, bool Down, Point Anchor, Size Card, double Scale, double Ratio)? resize;
 
+    private bool marginInside;
+
     internal void StartResize(bool right, bool down)
     {
+        marginInside = body.Margin == new Thickness(0);
         var card = new Size(ActualWidth - 36, ActualHeight - 36);
         resize = (right, down, new Point(right ? Left + 18 : Left + ActualWidth - 18, down ? Top + 18 : Top + ActualHeight - 18), card, Widgets.Scale(Config.Size), 1);
     }
@@ -260,14 +263,19 @@ public sealed class WidgetWindow : Window
         var dx = (cursor.X - r.Anchor.X) * (r.Right ? 1 : -1);
         var dy = (cursor.Y - r.Anchor.Y) * (r.Down ? 1 : -1);
         var ratio = (dx * r.Card.Width + dy * r.Card.Height) / (r.Card.Width * r.Card.Width + r.Card.Height * r.Card.Height);
-        ratio = Math.Clamp(ratio, Widgets.MinScale / r.Scale, Widgets.MaxScale / r.Scale);
         Rect At(double k) => new(r.Right ? r.Anchor.X : r.Anchor.X - r.Card.Width * k, r.Down ? r.Anchor.Y : r.Anchor.Y - r.Card.Height * k, r.Card.Width * k, r.Card.Height * k);
         var before = At(1);
-        // S'arrête contre les autres widgets, les icônes et le bord de l'écran.
-        while (ratio > 1 && !Host.Fits(this, At(ratio), before)) ratio = Math.Max(1, ratio - 0.01);
+        // Case par case : le bord qu'on tire se cale toujours sur une ligne du quadrillage.
+        // Il s'arrête contre les autres widgets, les icônes et le bord de l'écran.
+        var wanted = ratio;
+        ratio = GridOverlay.Lines().Select(x => (x - r.Anchor.X) * (r.Right ? 1 : -1) / r.Card.Width)
+            .Where(k => k >= Widgets.MinScale / r.Scale && k <= Widgets.MaxScale / r.Scale)
+            .Append(1).Where(k => k <= 1 || Host.Fits(this, At(k), before)).MinBy(k => Math.Abs(k - wanted));
         resize = r with { Ratio = ratio };
         // Pendant le geste on étire l'image du widget ; il est redessiné net quand on lâche.
         body.LayoutTransform = new ScaleTransform(ratio, ratio);
+        // Un groupe a sa marge invisible à l'intérieur : elle s'étire avec lui, on la ramène à sa taille.
+        if (marginInside) body.Margin = new Thickness(18 * (1 - ratio));
         UpdateLayout();
         Anchor(r.Right, r.Down, r.Anchor);
         Host.ShowGhost(At(ratio));
@@ -287,6 +295,7 @@ public sealed class WidgetWindow : Window
         if (Math.Abs(r.Ratio - 1) < 0.005)
         {
             body.LayoutTransform = Transform.Identity;
+            if (marginInside) body.Margin = new Thickness(0);
             return;
         }
         SetScale(r.Scale * r.Ratio);
@@ -296,7 +305,7 @@ public sealed class WidgetWindow : Window
         Host.KeepInside(this);
     }
 
-    // Windows annonce chaque déplacement avant de le faire : on le corrige pour buter contre les widgets.
+    // Windows annonce chaque déplacement avant de le faire : on le garde exactement sous la souris.
     // On repart toujours de la souris, sinon les corrections s'additionnent et l'appli se décale.
     private IntPtr OnMoving(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {

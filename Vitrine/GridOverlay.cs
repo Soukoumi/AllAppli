@@ -15,6 +15,14 @@ internal sealed class GridOverlay : Window
 
     internal static Point Origin => new(SystemParameters.WorkArea.Left + Inset, SystemParameters.WorkArea.Top + Inset);
 
+    // Les lignes verticales, marge de droite comprise.
+    internal static IEnumerable<double> Lines()
+    {
+        var end = SystemParameters.WorkArea.Right - Inset;
+        for (var x = Origin.X; x < end; x += Cell) yield return x;
+        yield return end;
+    }
+
     internal GridOverlay()
     {
         var area = SystemParameters.WorkArea;

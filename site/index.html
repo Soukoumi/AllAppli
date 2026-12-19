@@ -44,7 +44,7 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
 .infos h3{font-size:18px;margin:0 0 8px}
 .infos ul,.infos ol{margin:0;padding-left:20px}.infos li{margin:5px 0}
 .piste{position:relative;height:230px;border-radius:18px;overflow:hidden;background:linear-gradient(160deg,#5f86b8,#345a8c 55%,#1f3557);touch-action:pan-y;user-select:none}
-.barre{position:absolute;left:0;right:0;bottom:0;height:62px;background:#141829;cursor:grab;clip-path:inset(-60px 0 0 0)}
+.barre{position:absolute;left:0;right:0;bottom:0;height:62px;background:#13243a;border-top:1px solid #ffffff2e;cursor:grab;clip-path:inset(-60px 0 0 0)}
 .barre.tenue{cursor:grabbing}.barre canvas{position:absolute;inset:0;width:100%;height:100%}
 .barre:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .barre i{position:absolute;left:0;bottom:10px;width:42px;height:42px;border-radius:12px;color:#fff;font:700 20px/42px "Segoe UI",system-ui,sans-serif;text-align:center;transform-origin:50% 100%}
@@ -101,7 +101,7 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
     <article class="appli" id="manege">
       <div class="tete">
         <div class="nom">
-          <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#141829"/><path d="M5 22v-5h4v5zM9 22v-9h4v9zM13 22v-12h4v12zM17 22v-7h4v7zM21 22v-10h4v10z" fill="#8b7cff"/><rect x="5" y="24" width="22" height="3" rx="1.5" fill="#ff5f9e"/></svg>
+          <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#13243a"/><path transform="translate(4 4.5)" d="M12 1.5V4M2 10.5C5 8.5 9.5 7 12 4c2.500 3 7 4.500 10 6.500zM2 10.500Q4.500 14 7 10.500 9.500 14 12 10.500 14.500 14 17 10.500 19.500 14 22 10.500M5.500 13.500v7M12 13.500v7M18.500 13.500v7M3 20.500h18" fill="none" stroke="#fff" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <div><h2>Manège</h2><p>Une barre des tâches qui tourne</p></div>
         </div>
         <div><a class="bouton" data-appli="Manege" href="https://github.com/Soukoumi/AllAppli/releases/download/Manege-v1.0.0/Manege.exe">Télécharger Manège</a><span class="taille">Windows 10 et 11, environ 160 Mo</span></div>
@@ -113,7 +113,9 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
           <h3>Ce qu’elle fait</h3>
           <ul>
             <li>Les applis glissent, font le tour et grossissent sous la souris</li>
-            <li>Le son du PC remplit toute la barre, aux couleurs de la pochette</li>
+            <li>Le son du PC monte dans toute la barre, aux couleurs de la pochette</li>
+            <li>Elle a son propre menu Démarrer, ses réglages rapides et son calendrier</li>
+            <li>Elle prend la matière de ton fond d’écran</li>
             <li>Le dépôt garde un fichier sous la main : glisse-le sur la barre, reprends-le plus tard</li>
           </ul>
         </div>
@@ -160,7 +162,7 @@ heure();setInterval(heure,5000);
 (()=>{
 const b=document.getElementById('barre'),c=document.getElementById('son'),x=c.getContext('2d'),pas=56,calme=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const l=[['N','#2b6fd0'],['M','#1b8a55'],['J','#c2392f'],['P','#b23f78'],['D','#5a55d6'],['C','#3a5a78'],['V','#8b3fb0'],['A','#c4552a'],['T','#4a4f5c'],['R','#16807a']].map(([n,f])=>{const i=document.createElement('i');i.textContent=n;i.style.background=f;i.setAttribute('aria-hidden','true');b.appendChild(i);return i});
-let tour=0,v=0,prise=null,souris=null,zoom=0,t=0,vu=true;const h=new Float32Array(40),mod=(a,n)=>((a%n)+n)%n;
+let tour=0,v=0,prise=null,souris=null,zoom=0,t=0,vu=true;const h=new Float32Array(40),f=new Float32Array(40),mod=(a,n)=>((a%n)+n)%n;
 b.addEventListener('pointerdown',e=>{b.setPointerCapture(e.pointerId);prise={x:e.clientX,t:performance.now()};v=0;b.classList.add('tenue')});
 b.addEventListener('pointermove',e=>{souris=e.clientX-b.getBoundingClientRect().left;if(!prise)return;const d=e.clientX-prise.x,n=performance.now();tour+=d;v=v*.6+d/Math.max(8,n-prise.t)*16*.4;prise={x:e.clientX,t:n}});
 const fin=()=>{if(prise&&performance.now()-prise.t>90)v=0;prise=null;b.classList.remove('tenue')};
@@ -173,7 +175,10 @@ function image(){
   l.forEach((i,k)=>{const p=mod(k*pas+tour+pas+(w-l.length*pas>0?(w-l.length*pas)/2:0),boucle)-pas,d=souris===null?999:p+21-souris,g=Math.exp(-d*d/3400)*zoom,bord=Math.max(0,Math.min(1,(p+42)/40,(w-p)/40));i.style.opacity=bord;i.style.zIndex=Math.round(g*9)+1;i.style.transform='translateX('+(p+(souris===null?0:Math.tanh(d/55)*19*zoom))+'px) scale('+(1+.6*g)+')'});
   const r=devicePixelRatio||1,W=Math.round(w*r),H=Math.round(b.clientHeight*r);if(c.width!==W||c.height!==H){c.width=W;c.height=H}x.clearRect(0,0,W,H);
   const coup=Math.pow(1-mod(t*2,1),2);
-  for(let k=0;k<h.length;k++){const q=k/h.length,but=.14+.42*coup*(1-q*.6)+.32*Math.abs(Math.sin(t*3.1+k*.55)*Math.sin(t*1.7+k*.21));h[k]+=(but-h[k])*(but>h[k]?.35:.1);x.fillStyle=k%2?'#ff5f9e99':'#8b7cff99';x.fillRect(k*W/h.length,H*(1-h[k]),W/h.length+1,H*h[k])}
+  for(let k=0;k<h.length;k++){const q=k/h.length,but=.14+.42*coup*(1-q*.6)+.32*Math.abs(Math.sin(t*3.1+k*.35)*Math.sin(t*1.7+k*.21));h[k]+=(but-h[k])*(but>h[k]?.35:.1);f[k]+=(h[k]-f[k])*.1}
+  const g=x.createLinearGradient(0,0,W,0);g.addColorStop(0,'#33b98c');g.addColorStop(1,'#3f8ff0');x.fillStyle=x.strokeStyle=g;
+  const onde=(n,fond)=>{const y=k=>H*(1-n[Math.max(0,Math.min(n.length-1,k))]),e=W/(n.length-1);x.beginPath();x.moveTo(0,y(0));for(let k=0;k<n.length-1;k++)x.quadraticCurveTo(k*e,y(k),(k+.5)*e,(y(k)+y(k+1))/2);x.lineTo(W,y(n.length-1));if(fond){x.lineTo(W,H);x.lineTo(0,H);x.fill()}else x.stroke()};
+  x.globalAlpha=.3;onde(f,true);x.globalAlpha=.6;onde(h,true);x.globalAlpha=1;x.lineWidth=1.6*r;onde(h,false);
   requestAnimationFrame(image)}
 image()})();
 // Chaque bouton pointe vers la dernière version publiée de son appli ; sinon le lien écrit dans la page sert.

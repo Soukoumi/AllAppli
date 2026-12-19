@@ -66,6 +66,7 @@ public partial class App : Application
         Put();
         window.Show();
         WindowsBar.Watch(StayInFront);
+        view.RefreshState();
         sound.Set(config.Sound);
         timer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => Tick(), Dispatcher);
         timer.Start();
@@ -151,7 +152,7 @@ public partial class App : Application
     {
         if (reserved > 0) { WindowsBar.Release(handle); TakePlace(); }
         Put();
-        view.Wake();
+        view.Redo();
     });
 
     private IntPtr OnMessage(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
@@ -160,6 +161,41 @@ public partial class App : Application
         // L'explorateur Windows vient de redémarrer : il a oublié notre place.
         if ((uint)message == TaskbarCreated && config.Replace == true) { reserved = 0; TakePlace(); Put(); WindowsBar.Watch(StayInFront); }
         return IntPtr.Zero;
+    }
+
+    // ——— Nos panneaux, à la place de ceux de Windows ———
+
+    private readonly Dictionary<BarView.Zone, Panel2> panels = [];
+
+    internal Panel2 PanelOf(BarView.Zone zone) => panels.TryGetValue(zone, out var known) ? known : panels[zone] = zone switch
+    {
+        BarView.Zone.Start => new StartPanel(this),
+        BarView.Zone.Quick => new QuickPanel(this),
+        BarView.Zone.Tray => new HiddenPanel(this),
+        _ => new MonthPanel(this)
+    };
+
+    internal void Toggle(BarView.Zone zone)
+    {
+        var panel = PanelOf(zone);
+        var open = panel.Open;
+        foreach (var other in panels.Values) other.Leave();
+        if (!open) panel.Come();
+    }
+
+    internal void ShowHidden(Hidden app)
+    {
+        if (apps.Find(a => string.Equals(a.Exe, app.Exe, StringComparison.OrdinalIgnoreCase)) is { Windows.Count: > 0 } open) Windows32.Show(open.Windows[0]);
+        else Windows32.Launch(app.Exe);
+    }
+
+    internal void Pin(string launch)
+    {
+        if (Apps.FromPath(launch) is not { } app) return;
+        // Déjà ouverte : elle est dans la barre, on la garde simplement.
+        if (apps.Find(a => a.Launch.Equals(launch, StringComparison.OrdinalIgnoreCase) || a.AppId is null && a.Name.Equals(app.Name, StringComparison.OrdinalIgnoreCase)) is { } here) here.Pinned = true;
+        else apps.Add(app);
+        SavePinned();
     }
 
     // Laisse passer la vraie barre, pour ses petites icônes.
@@ -183,7 +219,8 @@ public partial class App : Application
                 expected = null;
             }
         }
-        if (ticks % 20 == 0) view.InvalidateVisual();   // L'heure.
+        if (ticks % 8 == 0 && view.RefreshState() || ticks % 20 == 0) view.Wake();   // L'heure, le Wi-Fi, le volume.
+        if (ticks == 16) Library.Load(() => { });
         if (sound.Playing && config.Sound && ticks % 8 == 0) ReadColors();
         Hide();
         if (ticks % 4 == 0) StayInFront();
@@ -196,7 +233,7 @@ public partial class App : Application
 
     private async void ReadColors()
     {
-        if (await CoverColors.ReadAsync() is { } colors) view.SetColors(colors);
+        if (await Music.ReadAsync() is { } colors) view.SetColors(colors);
     }
 
     // Quand une fenêtre prend toute la place, la barre s'efface ; la souris en bas de l'écran la rappelle.
@@ -216,7 +253,7 @@ public partial class App : Application
         var here = mouse.X >= 0 && mouse.X < width;
         var shown = !view.Away;
         var near = here && mouse.Y >= height - (shown ? (BarView.Low + 14) * scale : 2);
-        if (near || view.Busy || menu is { IsOpen: true }) leftAt = now;
+        if (near || view.Busy || panels.Values.Any(p => p.IsVisible) || menu is { IsOpen: true }) leftAt = now;
         var yielding = now < yieldUntil || Windows32.ClassOf(Windows32.Foreground) == "Shell_TrayWnd" && now - yieldUntil < 60000;
         var covered = reserved == 0 && front is { } w && w.Area.Bottom > height - BarView.Low * scale && w.Area.Right > 0 && w.Area.Left < width;
         view.Slide(yielding || covered && now - leftAt > 500);
@@ -325,7 +362,7 @@ public partial class App : Application
         var box = new Window
         {
             Title = "Manège", Width = 440, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen, Background = new SolidColorBrush(Color.FromRgb(0x14, 0x18, 0x29)),
+            WindowStartupLocation = WindowStartupLocation.CenterScreen, Background = new SolidColorBrush(Color.FromRgb(0x20, 0x1C, 0x1F)),
             Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"), FontSize = 14
         };
         var text = new StackPanel { Margin = new Thickness(26, 22, 26, 24) };
@@ -333,11 +370,11 @@ public partial class App : Application
         text.Children.Add(new TextBlock
         {
             Text = "La barre de Windows se cachera toute seule. Elle revient comme avant dès que tu quittes Manège, par un clic droit sur la barre.",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 20), Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xCF, 0xEA)), LineHeight = 21
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 20), Foreground = new SolidColorBrush(Color.FromRgb(0xD8, 0xD0, 0xD2)), LineHeight = 21
         });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-        buttons.Children.Add(Button("Prendre la place", Color.FromRgb(0x8B, 0x7C, 0xFF), Color.FromRgb(0x14, 0x10, 0x2E), true));
-        buttons.Children.Add(Button("Pas maintenant", Color.FromRgb(0x2A, 0x31, 0x4E), Colors.White, false));
+        buttons.Children.Add(Button("Prendre la place", Color.FromRgb(0xF2, 0x8C, 0x5A), Color.FromRgb(0x2A, 0x12, 0x08), true));
+        buttons.Children.Add(Button("Pas maintenant", Color.FromRgb(0x3B, 0x34, 0x38), Colors.White, false));
         text.Children.Add(buttons);
         box.Content = text;
         // Fermer sans répondre, ou « Pas maintenant » : Manège s'en va, et la question reviendra la prochaine fois.

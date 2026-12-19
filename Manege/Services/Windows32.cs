@@ -66,6 +66,8 @@ internal static class Windows32
         finally { CloseHandle(process); }
     }
 
+    internal static string? PathOf(uint pid) => Read(pid)?.Exe;
+
     internal static string TitleOf(IntPtr hwnd)
     {
         var text = new StringBuilder(256);

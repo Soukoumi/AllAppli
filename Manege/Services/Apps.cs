@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace Manege.Services;
@@ -16,6 +17,20 @@ internal sealed class AppEntry
     internal bool Active { get; set; }
     internal double Jump { get; set; }
     internal double X { get; set; }
+
+    // La couleur principale du logo : la lumière sous l'appli quand elle est ouverte.
+    private (Brush Full, Brush Glow)? light;
+    internal (Brush Full, Brush Glow) Light => light ??= MakeLight();
+
+    private (Brush, Brush) MakeLight()
+    {
+        var color = Icon is { } icon && Music.Pick(icon) is var picked && picked != Music.Default ? picked.Item1 : Color.FromRgb(0xE8, 0xE4, 0xE0);
+        var full = new SolidColorBrush(color);
+        var glow = new LinearGradientBrush(Color.FromArgb(0, color.R, color.G, color.B), Color.FromArgb(0x78, color.R, color.G, color.B), 90);
+        full.Freeze();
+        glow.Freeze();
+        return (full, glow);
+    }
 
     internal bool Owns(Windows32.Owner owner)
     {

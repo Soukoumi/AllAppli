@@ -4,10 +4,10 @@ using Windows.Media.Control;
 
 namespace Manege.Services;
 
-// Les deux couleurs de la pochette du morceau en cours.
-internal static class CoverColors
+// Le morceau en cours : ses couleurs, sa pochette et ses boutons.
+internal static class Music
 {
-    internal static readonly (Color, Color) Default = (Color.FromRgb(0x8B, 0x7C, 0xFF), Color.FromRgb(0xFF, 0x5F, 0x9E));
+    internal static readonly (Color, Color) Default = (Color.FromRgb(0xF2, 0x8C, 0x5A), Color.FromRgb(0xE4, 0x57, 0x6B));
     private static GlobalSystemMediaTransportControlsSessionManager? manager;
     private static string last = "";
 
@@ -22,21 +22,55 @@ internal static class CoverColors
             // La pochette arrive parfois après le titre : elle compte comme un changement.
             if (!Changed($"{song.Title}|{song.Artist}|{song.Thumbnail is not null}")) return null;
             if (song.Thumbnail is null) return Default;
-            using var stream = await song.Thumbnail.OpenReadAsync();
-            using var source = stream.AsStreamForRead();
-            var memory = new MemoryStream();
-            await source.CopyToAsync(memory);
-            memory.Position = 0;
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.DecodePixelWidth = 40;
-            image.StreamSource = memory;
-            image.EndInit();
-            image.Freeze();
+            if (await CoverAsync(song, 40) is not { } image) return Default;
             return Pick(image);
         }
         catch { return null; }
+    }
+
+    internal sealed record Song(string Title, string Artist, bool Playing, BitmapSource? Cover);
+
+    internal static async Task<Song?> NowAsync()
+    {
+        try
+        {
+            manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            if (manager.GetCurrentSession() is not { } session) return null;
+            var song = await session.TryGetMediaPropertiesAsync();
+            var playing = session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            BitmapSource? cover = null;
+            try { cover = await CoverAsync(song, 128); } catch { }
+            return string.IsNullOrWhiteSpace(song.Title) ? null : new Song(song.Title, song.Artist, playing, cover);
+        }
+        catch { return null; }
+    }
+
+    internal static Task Toggle() => Do(s => s.TryTogglePlayPauseAsync().AsTask());
+    internal static Task Next() => Do(s => s.TrySkipNextAsync().AsTask());
+    internal static Task Previous() => Do(s => s.TrySkipPreviousAsync().AsTask());
+
+    private static async Task Do(Func<GlobalSystemMediaTransportControlsSession, Task> what)
+    {
+        if (Config.Capture) return;
+        try { if (manager?.GetCurrentSession() is { } session) await what(session); } catch { }
+    }
+
+    private static async Task<BitmapSource?> CoverAsync(GlobalSystemMediaTransportControlsSessionMediaProperties song, int width)
+    {
+        if (song.Thumbnail is null) return null;
+        using var stream = await song.Thumbnail.OpenReadAsync();
+        using var source = stream.AsStreamForRead();
+        var memory = new MemoryStream();
+        await source.CopyToAsync(memory);
+        memory.Position = 0;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.DecodePixelWidth = width;
+        image.StreamSource = memory;
+        image.EndInit();
+        image.Freeze();
+        return image;
     }
 
     private static bool Changed(string song)

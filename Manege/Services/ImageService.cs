@@ -7,7 +7,7 @@ namespace Manege.Services;
 internal static class ImageService
 {
     private const int SmallIcon = 80;
-    private static readonly Dictionary<string, (DateTime Changed, BitmapSource Icon)> small = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Changed, BitmapSource Icon)> small = new(StringComparer.OrdinalIgnoreCase);
 
     // L'icône d'une appli. Les petites sont gardées en mémoire : la barre ne les relit pas.
     internal static BitmapSource? ShellIcon(string path, double pixels)
@@ -40,19 +40,17 @@ internal static class ImageService
             SHCreateItemFromParsingName(path, IntPtr.Zero, ref guid, out var factory);
             if (factory.GetImage(new NativeSize { Width = size, Height = size }, 0, out bitmap) != 0 || bitmap == IntPtr.Zero) return null;
             if (GetObject(bitmap, Marshal.SizeOf<DibSection>(), out var dib) == 0) return null;
-            var stride = dib.Bitmap.WidthBytes;
-            var height = dib.Bitmap.Height;
+            var (width, height) = (dib.Bitmap.Width, dib.Bitmap.Height);
+            var stride = width * 4;
             var pixels = new byte[stride * height];
-            Marshal.Copy(dib.Bitmap.Bits, pixels, 0, pixels.Length);
-            if (dib.Header.Height > 0)
-            {
-                var flipped = new byte[pixels.Length];
-                for (var row = 0; row < height; row++)
-                    Buffer.BlockCopy(pixels, row * stride, flipped, (height - 1 - row) * stride, stride);
-                pixels = flipped;
-            }
+            // Windows se trompe parfois sur le sens de ses icônes : on lui demande la copie de haut en bas, sans deviner.
+            var wanted = new BitmapInfoHeader { Size = 40, Width = width, Height = -height, Planes = 1, BitCount = 32 };
+            var screen = GetDC(IntPtr.Zero);
+            var lines = GetDIBits(screen, bitmap, 0, (uint)height, pixels, ref wanted, 0);
+            ReleaseDC(IntPtr.Zero, screen);
+            if (lines == 0) return null;
             Clean(pixels);
-            var source = BitmapSource.Create(dib.Bitmap.Width, height, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
+            var source = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
             source.Freeze();
             return Unframe(source, pixels, stride);
         }
@@ -136,6 +134,15 @@ internal static class ImageService
 
     [DllImport("gdi32.dll")]
     private static extern int GetObject(IntPtr handle, int size, out DibSection dib);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetDIBits(IntPtr dc, IntPtr bitmap, uint start, uint lines, byte[] pixels, ref BitmapInfoHeader info, uint usage);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr window, IntPtr dc);
 
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr handle);

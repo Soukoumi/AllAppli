@@ -27,6 +27,14 @@ internal sealed class Sound
         thread.Start();
     }
 
+    // Une fonction de la sortie son actuelle (le volume, par exemple).
+    internal static object Activate(Guid what)
+    {
+        ((IMMDeviceEnumerator)new MMDeviceEnumerator()).GetDefaultAudioEndpoint(0, 1, out var device);
+        device.Activate(ref what, 23, IntPtr.Zero, out var result);
+        return result;
+    }
+
     private void Silence()
     {
         playing = false;

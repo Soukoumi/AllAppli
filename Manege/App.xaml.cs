@@ -27,8 +27,12 @@ public partial class App : Application
     private long yieldUntil, leftAt;
     private ContextMenu? menu;
     private AppEntry? expected;
+    private Apercu? preview;
 
     internal BarView View => view;
+    internal Apercu Preview => preview ??= new Apercu(this);
+    // Pas d'aperçu pendant qu'on range, ni par-dessus un menu ou un panneau.
+    internal bool NoPreview => view.Busy || view.Sliding || view.Away || !window.IsVisible || menu is { IsOpen: true } || panels.Values.Any(p => p.IsVisible);
     internal Config Settings => config;
 
     // Le nom et le logo d'une appli : ceux de la barre si elle y est.
@@ -324,7 +328,7 @@ public partial class App : Application
         var here = mouse.X >= 0 && mouse.X < width;
         var shown = !view.Away;
         var near = here && mouse.Y >= height - (shown ? (BarView.Low + 14) * scale : view.Singing ? BarView.EdgeHigh * scale : 2);
-        if (near || view.Busy || panels.Values.Any(p => p.IsVisible) || picker is not null || menu is { IsOpen: true }) leftAt = now;
+        if (near || view.Busy || preview?.Shown is not null || panels.Values.Any(p => p.IsVisible) || picker is not null || menu is { IsOpen: true }) leftAt = now;
         var yielding = now < yieldUntil || Windows32.ClassOf(Windows32.Foreground) == "Shell_TrayWnd" && now - yieldUntil < 60000;
         var covered = reserved == 0 && front is { } w && w.Area.Bottom > height - BarView.Low * scale && w.Area.Right > 0 && w.Area.Left < width;
         view.Slide(yielding || covered && now - leftAt > 500);
@@ -334,6 +338,7 @@ public partial class App : Application
 
     internal void Activate(AppEntry app)
     {
+        preview?.Dismiss();
         app.Windows.RemoveAll(h => !IsWindow(h));
         if (app.Windows.Count == 0) { Open(app); return; }
         var front = Windows32.Foreground;
@@ -369,6 +374,7 @@ public partial class App : Application
 
     private void Open(ContextMenu m)
     {
+        preview?.Dismiss();
         menu = m;
         m.PlacementTarget = view;
         m.Placement = PlacementMode.MousePoint;

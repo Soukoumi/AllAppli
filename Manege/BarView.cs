@@ -12,10 +12,10 @@ namespace Manege;
 internal sealed class BarView : FrameworkElement
 {
     internal const double High = 48, Low = 48, Head = 66, Icon = 32, Step = 48;
-    private const double StartWide = 58, GamesWide = 44, BinWide = 44, TrayWide = 30, ClockWide = 152, DepotStep = 34;
+    private const double StartWide = 58, GamesWide = 44, BinWide = 44, BoostWide = 44, TrayWide = 30, ClockWide = 152, DepotStep = 34;
     private const int DepotShown = 5;
 
-    internal enum Zone { None, Start, Games, Bin, Music, Apps, Depot, Tray, Quick, Clock }
+    internal enum Zone { None, Start, Games, Bin, Boost, Music, Apps, Depot, Tray, Quick, Clock }
 
     private readonly App owner;
     private readonly List<AppEntry> apps;
@@ -138,7 +138,7 @@ internal sealed class BarView : FrameworkElement
             var step = (int)Math.Round(p.Percent / 10.0);
             fresh.Add(((char)(p.Charging ? step == 10 ? 0xEA93 : step == 9 ? 0xE83E : 0xE85A + step : step == 10 ? 0xE83F : 0xE850 + step)).ToString());
         }
-        var changed = !fresh.SequenceEqual(state) | Voisine.Jaquette.Look() | Voisine.Benne.Look();
+        var changed = !fresh.SequenceEqual(state) | Voisine.Jaquette.Look() | Voisine.Benne.Look() | Voisine.Turbine.Look();
         state = [.. fresh];
         if (Matter.Refresh()) { strip = null; changed = true; }
         return changed;
@@ -154,7 +154,8 @@ internal sealed class BarView : FrameworkElement
     private double TrayLeft => QuickLeft - TrayWide;
     private double DepotLeft => TrayLeft - DepotWide - 4;
     private double BinLeft => Bar.Left + StartWide + (Voisine.Jaquette.Here ? GamesWide : 0);
-    private double MusicLeft => BinLeft + (Voisine.Benne.Here ? BinWide : 0);
+    private double BoostLeft => BinLeft + (Voisine.Benne.Here ? BinWide : 0);
+    private double MusicLeft => BoostLeft + (Voisine.Turbine.Here ? BoostWide : 0);
     private double MusicWide => song is null ? 0 : ActualWidth < 1200 ? 190 : 250;
     internal double TrackLeft => MusicLeft + MusicWide;
     internal double TrackWide => Math.Max(0, DepotLeft - 8 - TrackLeft);
@@ -165,7 +166,8 @@ internal sealed class BarView : FrameworkElement
         x < Bar.Left || x > Bar.Right ? Zone.None
         : x < Bar.Left + StartWide ? Zone.Start
         : x < BinLeft ? Zone.Games
-        : x < MusicLeft ? Zone.Bin
+        : x < BoostLeft ? Zone.Bin
+        : x < MusicLeft ? Zone.Boost
         : x < TrackLeft ? Zone.Music
         : x < DepotLeft - 4 ? Zone.Apps
         : x < TrayLeft - 2 ? Zone.Depot
@@ -354,7 +356,7 @@ internal sealed class BarView : FrameworkElement
 
         if (over != Zone.None && over is not (Zone.Apps or Zone.Depot or Zone.Music) && mouse is not null)
         {
-            var (left, wide) = over switch { Zone.Start => (bar.Left + 4, StartWide - 6), Zone.Games => (bar.Left + StartWide, GamesWide - 2), Zone.Bin => (BinLeft, BinWide - 2), Zone.Tray => (TrayLeft, TrayWide), Zone.Quick => (QuickLeft, QuickWide), _ => (ClockLeft, ClockWide) };
+            var (left, wide) = over switch { Zone.Start => (bar.Left + 4, StartWide - 6), Zone.Games => (bar.Left + StartWide, GamesWide - 2), Zone.Bin => (BinLeft, BinWide - 2), Zone.Boost => (BoostLeft, BoostWide - 2), Zone.Tray => (TrayLeft, TrayWide), Zone.Quick => (QuickLeft, QuickWide), _ => (ClockLeft, ClockWide) };
             dc.DrawRoundedRectangle(Soft, null, new Rect(left, bar.Top + 4, wide, High - 8), 10, 10);
         }
         DrawStart(dc, bar);
@@ -428,6 +430,12 @@ internal sealed class BarView : FrameworkElement
     // La poubelle de Benne. Son couvercle se lève quand on apporte un fichier.
     private static readonly Geometry Bin = Frozen("M 4,10 L 20,10 L 18.4,21.5 L 5.6,21.5 Z"), Lid = Frozen("F1 M 2,5.5 L 9,5.5 L 9,2.8 L 15,2.8 L 15,5.5 L 22,5.5 L 22,8.3 L 2,8.3 Z");
 
+    // Les trois bandes qui montent, pour Turbine. Derrière, la couleur du mode allumé.
+    private static readonly Geometry Boost = Frozen("M 2.6,13 L 7.1,13 L 6,20.5 L 1.5,20.5 Z M 10.2,8 L 14.7,8 L 12.9,20.5 L 8.4,20.5 Z M 17.8,2.5 L 22.3,2.5 L 19.8,20.5 L 15.3,20.5 Z");
+    private static Brush? BoostTone(string? mode) => mode switch { "Jeu" => Red, "Connexion" => Blue, "Calme" => Green, _ => null };
+    private static readonly Brush Red = Flat(0xE0, 0x2D, 0x1B), Blue = Flat(0x1B, 0x45, 0xD8), Green = Flat(0x0F, 0x6B, 0x4B);
+    private static Brush Flat(byte r, byte g, byte b) { var brush = new SolidColorBrush(Color.FromRgb(r, g, b)); brush.Freeze(); return brush; }
+
     private void DrawStart(DrawingContext dc, Rect bar)
     {
         dc.PushTransform(new TranslateTransform(bar.Left + StartWide / 2 - 12, bar.Top + High / 2 - 11.5));
@@ -437,6 +445,13 @@ internal sealed class BarView : FrameworkElement
         {
             dc.PushTransform(new TranslateTransform(bar.Left + StartWide + GamesWide / 2 - 12, bar.Top + High / 2 - 11.5));
             dc.DrawGeometry(White, null, Games);
+            dc.Pop();
+        }
+        if (Voisine.Turbine.Here)
+        {
+            if (BoostTone(Voisine.Turbine.Doing) is { } tone) dc.DrawRoundedRectangle(tone, null, new Rect(BoostLeft, bar.Top + 4, BoostWide - 2, High - 8), 10, 10);
+            dc.PushTransform(new TranslateTransform(BoostLeft + BoostWide / 2 - 13, bar.Top + High / 2 - 11.5));
+            dc.DrawGeometry(White, null, Boost);
             dc.Pop();
         }
         if (!Voisine.Benne.Here) return;
@@ -599,7 +614,7 @@ internal sealed class BarView : FrameworkElement
             if (edge < 1) dc.Pop();
         }
         dc.Pop();
-        if (near < 0 || zoom < 0.4) return;
+        if (near < 0 || zoom < 0.4 || owner.Preview.Shown is not null) return;
         if (name is null || nameText != apps[near].Name)
         {
             name = new FormattedText(nameText = apps[near].Name, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, 13, Snow, VisualTreeHelper.GetDpi(this).PixelsPerDip);
@@ -641,6 +656,7 @@ internal sealed class BarView : FrameworkElement
             Zone.Start => "Démarrer",
             Zone.Games => "Tes jeux",
             Zone.Bin => "Ta poubelle",
+            Zone.Boost => Voisine.Turbine.Doing is { } mode ? $"Mode {mode} allumé" : "Booster ton PC",
             Zone.Music when song is { } s => s.Artist.Length > 0 ? $"{s.Title}, {s.Artist}" : s.Title,
             Zone.Tray => "Applis en arrière-plan",
             Zone.Quick => "Réglages rapides (la molette change le volume)",
@@ -649,6 +665,7 @@ internal sealed class BarView : FrameworkElement
             Zone.Depot => "Glisse un fichier ici, il t'attendra",
             _ => null
         };
+        owner.Preview.Hover(over == Zone.Apps && AppAt(p.X) is >= 0 and var at ? apps[at] : null);
         Wake();
     }
 
@@ -678,6 +695,7 @@ internal sealed class BarView : FrameworkElement
         if (press is not null) return;
         mouse = null;
         over = Zone.None;
+        owner.Preview.Hover(null);
         Wake();
     }
 
@@ -712,7 +730,7 @@ internal sealed class BarView : FrameworkElement
             speed = 0;
             Click(now.Zone, now.Item);
         }
-        if (!IsMouseOver) { mouse = null; over = Zone.None; }
+        if (!IsMouseOver) { mouse = null; over = Zone.None; owner.Preview.Hover(null); }
         Wake();
     }
 
@@ -725,6 +743,7 @@ internal sealed class BarView : FrameworkElement
             case Zone.Start or Zone.Quick or Zone.Clock or Zone.Tray: owner.Toggle(zone); break;
             case Zone.Games: Voisine.Jaquette.Open(); break;
             case Zone.Bin: Voisine.Benne.Open(); break;
+            case Zone.Boost: Voisine.Turbine.Open(); break;
             case Zone.Music when item >= 0: owner.Play(item, song); break;
             case Zone.Depot when item >= 0: Windows32.Launch(config.Depot[item]); break;
             case Zone.Apps when item >= 0 && item < apps.Count: owner.Activate(apps[item]); break;

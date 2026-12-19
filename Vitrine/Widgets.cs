@@ -19,7 +19,7 @@ internal static class Widgets
     internal static readonly (string Type, string Name)[] Catalog =
     [
         ("photo", "Image"), ("clock", "Horloge"), ("music", "Musique"),
-        ("calendar", "Calendrier"), ("notes", "Notes"), ("shortcut", "Raccourci"), ("group", "Groupe d’applis")
+        ("calendar", "Calendrier"), ("notes", "Notes"), ("shortcut", "Raccourci")
     ];
 
     internal static readonly string[] Themes = ["Nuit", "Clair", "Rose", "Océan", "Forêt", "Lilas", "Soleil", "Verre", "Sans fond"];
@@ -499,7 +499,30 @@ internal static class Widgets
             item.MouseEnter += (_, _) => item.Opacity = 0.75;
             item.MouseLeave += (_, _) => item.Opacity = 1;
             var app = target;
-            item.MouseLeftButtonUp += (_, _) => { popup.Close(); Open(app); };
+            // Clic : ouvre l'appli. Maintenir et glisser : sort l'appli du groupe, comme sur téléphone.
+            Point? start = null;
+            item.MouseLeftButtonDown += (_, e) => { start = e.GetPosition(popup); item.CaptureMouse(); e.Handled = true; };
+            item.MouseMove += (_, e) =>
+            {
+                if (start is null || e.LeftButton != MouseButtonState.Pressed) return;
+                var delta = e.GetPosition(popup) - start.Value;
+                if (Math.Abs(delta.X) + Math.Abs(delta.Y) < 10) return;
+                start = null;
+                item.ReleaseMouseCapture();
+                var screen = popup.PointToScreen(e.GetPosition(popup));
+                var dip = PresentationSource.FromVisual(popup)?.CompositionTarget?.TransformFromDevice.Transform(screen) ?? screen;
+                popup.Close();
+                ((App)Application.Current).DragOutOfGroup(window, app, dip);
+            };
+            item.MouseLeftButtonUp += (_, e) =>
+            {
+                if (start is null) return;
+                start = null;
+                item.ReleaseMouseCapture();
+                e.Handled = true;
+                popup.Close();
+                Open(app);
+            };
             panel.Children.Add(item);
         }
         var root = new StackPanel();
@@ -522,7 +545,7 @@ internal static class Widgets
             popup.Top = Math.Clamp(window.Top + window.ActualHeight / 2 - popup.ActualHeight / 2, area.Top, area.Bottom - popup.ActualHeight);
             popup.Activate();
         };
-        popup.Deactivated += (_, _) => { if (popup.IsVisible) popup.Close(); };
+        popup.Deactivated += (_, _) => { if (popup.IsVisible && Mouse.Captured is null) popup.Close(); };
         popup.KeyDown += (_, e) => { if (e.Key == Key.Escape) popup.Close(); };
         popup.Show();
     }

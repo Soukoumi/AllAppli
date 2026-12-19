@@ -51,6 +51,16 @@ internal static class DesktopPin
         HwndSource.FromHwnd(handle)?.AddHook(Hook);
     }
 
+    // Fenêtre qui laisse passer les clics (le quadrillage), juste au-dessus du bureau.
+    internal static void ClickThrough(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        var style = GetWindowLongPtr(handle, GwlExStyle).ToInt64();
+        SetWindowLongPtr(handle, GwlExStyle, new IntPtr(style | WsExToolWindow | WsExNoActivate | 0x20));
+        var desktop = FindWindow("Progman", null);
+        if (desktop != IntPtr.Zero) SetWindowLongPtr(handle, GwlpHwndParent, desktop);
+    }
+
     // x et y sont en coordonnées WPF (pixels indépendants) sur l'écran.
     internal static void Place(Window window, double x, double y)
     {

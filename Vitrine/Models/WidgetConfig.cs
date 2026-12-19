@@ -33,5 +33,6 @@ public sealed class WidgetBoard
     public List<WidgetConfig> Widgets { get; set; } = [];
     public bool Locked { get; set; }
     public bool FirstRunDone { get; set; }
-    public bool BehindIcons { get; set; } = true;
+    public bool BehindIcons { get; set; }
+    public int Version { get; set; }
 }

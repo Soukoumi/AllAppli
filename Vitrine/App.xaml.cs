@@ -31,6 +31,13 @@ public partial class App : Application
         }
 
         Board = Store.Capture ? new WidgetBoard() : Store.Load();
+        // Version 2 : les widgets sont devant les icônes et toujours cliquables, sans raccourci clavier.
+        if (Board.Version < 2)
+        {
+            Board.BehindIcons = false;
+            Board.Version = 2;
+            Save();
+        }
         DesktopPin.BehindIcons = Board.BehindIcons;
         try { StartupService.MigrateOldEntry(); } catch { }
         if (!Board.FirstRunDone)
@@ -45,7 +52,7 @@ public partial class App : Application
             _ = CaptureAsync();
             return;
         }
-        foreach (var config in Board.Widgets) Open(config);
+        foreach (var config in Board.Widgets.ToList()) OpenSnapped(config);
         CreateTray();
         hotkey = new HotkeyService(() => Peek(!DesktopPin.Peeking));
         if (!e.Args.Contains("--autostart") && !Board.Locked) Peek(true);
@@ -97,7 +104,7 @@ public partial class App : Application
         var config = new WidgetConfig { Type = type, X = position.X, Y = position.Y };
         Board.Widgets.Add(config);
         Save();
-        Open(config);
+        OpenSnapped(config);
     }
 
     internal void Duplicate(WidgetConfig source)
@@ -108,25 +115,154 @@ public partial class App : Application
         copy.Y += 40;
         Board.Widgets.Add(copy);
         Save();
-        Open(copy);
+        OpenSnapped(copy);
     }
 
     // ---------- Groupes d'applis ----------
 
-    internal void TryGroup(WidgetWindow dropped)
+    private WidgetWindow? hovered;
+
+    private WidgetWindow? GroupTarget(WidgetWindow dragged)
     {
-        var center = new Point(dropped.Left + dropped.ActualWidth / 2, dropped.Top + dropped.ActualHeight / 2);
-        var target = windows.FirstOrDefault(w => w != dropped
+        var center = new Point(dragged.Left + dragged.ActualWidth / 2, dragged.Top + dragged.ActualHeight / 2);
+        return windows.FirstOrDefault(w => w != dragged
             && (w.Config.Type == "group" || w.Config.Type == "shortcut" && w.Config.Target is not null)
-            && new Rect(w.Left, w.Top, w.ActualWidth, w.ActualHeight).Contains(center));
-        if (target is null) return;
+            && new Rect(w.Left + 18, w.Top + 18, Math.Max(0, w.ActualWidth - 36), Math.Max(0, w.ActualHeight - 36)).Contains(center));
+    }
+
+    // ---------- Quadrillage ----------
+
+    private GridOverlay? grid;
+
+    private static Rect CardOf(WidgetWindow w, double left, double top) => new(left + 18, top + 18, Math.Max(1, w.ActualWidth - 36), Math.Max(1, w.ActualHeight - 36));
+
+    internal void BeginDrag(WidgetWindow dragged)
+    {
+        grid ??= new GridOverlay();
+        grid.Show();
+        DragUpdate(dragged);
+    }
+
+    internal void DragUpdate(WidgetWindow dragged)
+    {
+        var target = dragged.Config.Type == "shortcut" && dragged.Config.Target is not null ? GroupTarget(dragged) : null;
+        if (target != hovered)
+        {
+            hovered?.Highlight(false);
+            hovered = target;
+            hovered?.Highlight(true);
+        }
+        if (grid is null) return;
+        if (target is not null) grid.ShowGhost(null);
+        else
+        {
+            var spot = FreeSpot(dragged, dragged.Left, dragged.Top);
+            grid.ShowGhost(CardOf(dragged, spot.X, spot.Y));
+        }
+    }
+
+    internal void EndDrag()
+    {
+        hovered?.Highlight(false);
+        hovered = null;
+        grid?.Hide();
+    }
+
+    // La case libre du quadrillage la plus proche, pour que les widgets ne se chevauchent pas.
+    private Point FreeSpot(WidgetWindow window, double left, double top)
+    {
+        var origin = GridOverlay.Origin;
+        var cell = GridOverlay.Cell;
+        var area = SystemParameters.WorkArea;
+        var baseColumn = Math.Round((left + 18 - origin.X) / cell);
+        var baseRow = Math.Round((top + 18 - origin.Y) / cell);
+        var others = windows.Where(w => w != window && w.IsVisible).Select(w => CardOf(w, w.Left, w.Top)).ToList();
+        Point? best = null;
+        for (var ring = 0; ring <= 12 && best is null; ring++)
+        {
+            var candidates = new List<Point>();
+            for (var dx = -ring; dx <= ring; dx++)
+                for (var dy = -ring; dy <= ring; dy++)
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == ring)
+                        candidates.Add(new Point(origin.X + (baseColumn + dx) * cell - 18, origin.Y + (baseRow + dy) * cell - 18));
+            foreach (var spot in candidates.OrderBy(p => Math.Abs(p.X - left) + Math.Abs(p.Y - top)))
+            {
+                var card = CardOf(window, spot.X, spot.Y);
+                if (card.Left < area.Left || card.Top < area.Top || card.Right > area.Right || card.Bottom > area.Bottom) continue;
+                var padded = card;
+                padded.Inflate(-2, -2);
+                if (others.Any(o => o.IntersectsWith(padded))) continue;
+                best = spot;
+                break;
+            }
+        }
+        return best ?? new Point(origin.X + baseColumn * cell - 18, origin.Y + baseRow * cell - 18);
+    }
+
+    internal void SnapToGrid(WidgetWindow window)
+    {
+        window.UpdateLayout();
+        var spot = FreeSpot(window, window.Left, window.Top);
+        window.Config.X = spot.X;
+        window.Config.Y = spot.Y;
+        window.Left = spot.X;
+        window.Top = spot.Y;
+        window.Place();
+        Save();
+    }
+
+    private WidgetWindow OpenSnapped(WidgetConfig config)
+    {
+        var window = Open(config);
+        window.Dispatcher.InvokeAsync(() => SnapToGrid(window), System.Windows.Threading.DispatcherPriority.Loaded);
+        return window;
+    }
+
+    // Fichiers ou icônes du bureau lâchés sur un widget.
+    internal void DropFiles(WidgetWindow window, string[] files)
+    {
+        var config = window.Config;
+        switch (config.Type)
+        {
+            case "photo":
+                var image = files.FirstOrDefault(f => Path.GetExtension(f).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp" or ".gif" or ".webp" or ".tif" or ".tiff");
+                if (image is null) return;
+                config.Image = image;
+                config.Set("folder", null);
+                break;
+            case "group":
+                config.Targets.AddRange(files.Where(f => !config.Targets.Contains(f)));
+                break;
+            case "shortcut" when config.Target is null && files.Length == 1:
+                config.Target = files[0];
+                break;
+            case "shortcut":
+                var group = new WidgetConfig { Type = "group", X = config.X, Y = config.Y, Theme = "Verre" };
+                if (config.Target is not null) group.Targets.Add(config.Target);
+                group.Targets.AddRange(files.Where(f => !group.Targets.Contains(f)));
+                RemoveWidget(window);
+                Board.Widgets.Add(group);
+                Save();
+                OpenSnapped(group);
+                return;
+            default:
+                return;
+        }
+        Save();
+        window.Rebuild();
+    }
+
+    internal bool TryGroup(WidgetWindow dropped)
+    {
+        var target = GroupTarget(dropped);
+        if (target is null) return false;
         if (target.Config.Type == "group")
         {
             if (!target.Config.Targets.Contains(dropped.Config.Target!)) target.Config.Targets.Add(dropped.Config.Target!);
             RemoveWidget(dropped);
             target.Rebuild();
             Save();
-            return;
+            return true;
         }
         var group = new WidgetConfig { Type = "group", X = target.Config.X, Y = target.Config.Y, Theme = "Verre" };
         group.Targets.Add(target.Config.Target!);
@@ -135,7 +271,27 @@ public partial class App : Application
         RemoveWidget(target);
         Board.Widgets.Add(group);
         Save();
-        Open(group);
+        OpenSnapped(group);
+        return true;
+    }
+
+    // L'appli sortie du groupe devient un raccourci qui suit la souris jusqu'à ce qu'on la lâche.
+    internal void DragOutOfGroup(WidgetWindow group, string app, Point cursor)
+    {
+        group.Config.Targets.Remove(app);
+        var config = new WidgetConfig { Type = "shortcut", Target = app, X = cursor.X - 86, Y = cursor.Y - 86 };
+        Board.Widgets.Add(config);
+        var window = Open(config);
+        window.UpdateLayout();
+        try { window.DragMove(); } catch (InvalidOperationException) { }
+        config.X = Math.Round(window.Left / 8) * 8;
+        config.Y = Math.Round(window.Top / 8) * 8;
+        window.Left = config.X;
+        window.Top = config.Y;
+        if (group.Config.Targets.Count <= 1) Ungroup(group);
+        else group.Rebuild();
+        Save();
+        if (!TryGroup(window)) SnapToGrid(window);
     }
 
     internal void RemoveFromGroup(WidgetWindow group, string app)
@@ -162,7 +318,7 @@ public partial class App : Application
         var config = new WidgetConfig { Type = "shortcut", Target = app, X = x, Y = y };
         Board.Widgets.Add(config);
         Save();
-        Open(config);
+        OpenSnapped(config);
     }
 
     internal void RemoveWidget(WidgetWindow window)
@@ -257,7 +413,14 @@ public partial class App : Application
         menu.Items.Add(new Forms.ToolStripMenuItem("Derrière les icônes du bureau", null, (_, _) =>
         {
             Board.BehindIcons = !Board.BehindIcons;
-            DesktopPin.BehindIcons = Board.BehindIcons;
+            // Version 2 : les widgets sont devant les icônes et toujours cliquables, sans raccourci clavier.
+        if (Board.Version < 2)
+        {
+            Board.BehindIcons = false;
+            Board.Version = 2;
+            Save();
+        }
+        DesktopPin.BehindIcons = Board.BehindIcons;
         try { StartupService.MigrateOldEntry(); } catch { }
             Save();
             foreach (var window in windows.ToList()) window.Place();

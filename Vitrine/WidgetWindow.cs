@@ -18,6 +18,15 @@ public sealed class WidgetWindow : Window
     internal WidgetConfig Config { get; }
     internal Action? Clicked { get; set; }
     internal bool Removing { get; set; }
+    private bool dragging;
+
+    internal void Highlight(bool on)
+    {
+        if (Content is not FrameworkElement content) return;
+        content.RenderTransformOrigin = new Point(0.5, 0.5);
+        content.RenderTransform = on ? new ScaleTransform(1.12, 1.12) : Transform.Identity;
+        content.Opacity = on ? 0.85 : 1;
+    }
     internal DateTime Opened { get; } = DateTime.Now;
     private static App Host => (App)Application.Current;
 
@@ -45,6 +54,20 @@ public sealed class WidgetWindow : Window
             Loaded += (_, _) => Place();
         }
         MouseLeftButtonDown += OnMouseDown;
+        // On peut aussi lâcher une icône du bureau ou un fichier de l'explorateur sur un widget.
+        AllowDrop = true;
+        DragOver += (_, e) =>
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
+            e.Handled = true;
+        };
+        Drop += (_, e) =>
+        {
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0) Host.DropFiles(this, files);
+            e.Handled = true;
+        };
+        // Pendant qu'on traîne une appli, celle qu'on survole grossit : c'est là que le groupe se créera.
+        LocationChanged += (_, _) => { if (dragging) Host.DragUpdate(this); };
         Closed += (_, _) => StopTimers();
         Rebuild();
     }
@@ -85,7 +108,11 @@ public sealed class WidgetWindow : Window
             return;
         }
         var (x, y) = (Left, Top);
+        dragging = true;
+        Host.BeginDrag(this);
         try { DragMove(); } catch (InvalidOperationException) { }
+        dragging = false;
+        Host.EndDrag();
         if (Math.Abs(Left - x) + Math.Abs(Top - y) < 4)
         {
             Left = x;
@@ -93,19 +120,16 @@ public sealed class WidgetWindow : Window
             Clicked?.Invoke();
             return;
         }
-        Left = Math.Round(Left / 8) * 8;
-        Top = Math.Round(Top / 8) * 8;
-        Config.X = Left;
-        Config.Y = Top;
-        Host.Save();
         // Une appli lâchée sur une autre appli (ou sur un groupe) crée un groupe, comme sur téléphone.
-        if (Config.Type == "shortcut" && Config.Target is not null) Host.TryGroup(this);
+        if (Config.Type == "shortcut" && Config.Target is not null && Host.TryGroup(this)) return;
+        Host.SnapToGrid(this);
     }
 
     private void Changed()
     {
         Host.Save();
         Rebuild();
+        Dispatcher.InvokeAsync(() => Host.SnapToGrid(this), DispatcherPriority.Loaded);
     }
 
     private void Option(string key, string value)

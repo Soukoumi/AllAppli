@@ -83,10 +83,24 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
 #benne-essai canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 #benne-essai p{position:absolute;left:24px;top:18px;margin:0;right:24px;pointer-events:none}
 #benne-essai button{position:absolute;left:24px;top:54px;background:#fff;color:#000;padding:7px 16px;font-weight:600}
+#turbine-essai{background:#0b0b0d;color:#fff;height:420px;transition:background-color .35s}
+#turbine-essai button{color:inherit;background:none;border-radius:0}
+#turbine-essai .tranche{position:absolute;top:0;height:100%;padding:0;transform:skewX(-8deg);overflow:hidden;transition:left .4s,width .4s,transform .5s cubic-bezier(.5,0,.8,.4),background-color .2s}
+#turbine-essai .tranche span{position:absolute;left:50%;bottom:22px;writing-mode:vertical-rl;transform:translateX(-50%) skewX(8deg) rotate(180deg);white-space:nowrap;font-weight:600;font-size:17px}
+#turbine-essai .tranche small{font-weight:400;font-size:13px;margin-top:8px}
+#turbine-modes{position:absolute;right:16px;top:12px;display:flex}
+#turbine-modes button{padding:6px 10px;font-weight:600;border-bottom:3px solid transparent;opacity:.65}
+#turbine-modes button[aria-pressed=true]{opacity:1;border-color:#fff}
+#compte{position:absolute;top:96px;transition:left .4s;line-height:1}
+#compte b{font-size:var(--t);font-weight:700;transition:font-size .4s;letter-spacing:-.02em}#compte i{font-style:normal;font-weight:600;font-size:calc(var(--t)*.3);transition:font-size .4s;margin-left:.2em}
+#compte p{margin:14px 0 0;font-size:16px;line-height:1.35}
+#turbine-essai #go{position:absolute;right:-30px;bottom:0;background:#fff;color:#000;transform:skewX(-8deg);padding:20px 62px 20px 34px;font-size:22px;font-weight:600}
+#go span{display:block;transform:skewX(8deg)}
+#turbine-essai button:focus-visible{outline:3px solid #fff;outline-offset:-6px}#turbine-essai #go:focus-visible{outline-color:#000}
 .appli+.appli{margin-top:64px}
 .suite{margin-top:56px;border-top:1px solid var(--trait);padding-top:24px;color:var(--doux)}
-@media(max-width:640px){.page{padding-top:24px}.bureau{height:480px}.tete .bouton{display:block;text-align:center}#fiche div{padding:16px 8px 0 26px;white-space:normal}#fiche b{font-size:21px;white-space:nowrap}#fiche small{font-size:12px;display:block;line-height:1.3}.tete>div:last-child{width:100%}}
-@media(prefers-reduced-motion:reduce){.w{transition:none}}
+@media(max-width:640px){.page{padding-top:24px}#turbine-modes{left:0;right:0;top:0;padding:8px 0 6px;justify-content:center;background:inherit}.bureau{height:480px}.tete .bouton{display:block;text-align:center}#fiche div{padding:16px 8px 0 26px;white-space:normal}#fiche b{font-size:21px;white-space:nowrap}#fiche small{font-size:12px;display:block;line-height:1.3}.tete>div:last-child{width:100%}}
+@media(prefers-reduced-motion:reduce){.w,#turbine-essai,#turbine-essai *{transition:none!important}}
 </style>
 </head>
 <body>
@@ -154,7 +168,8 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
             <li>Elle a son propre menu Démarrer, avec les applis que tu utilises vraiment, ses réglages rapides et son calendrier</li>
             <li>Tu baisses ou tu coupes le son de chaque appli séparément, dans les réglages rapides</li>
             <li>Les notifications pas encore vues s’affichent en rouge sur l’appli, Discord compris</li>
-            <li>Avec Jaquette et Benne installées, leurs boutons arrivent dans la barre</li>
+            <li>Passe la souris sur une appli : sa fenêtre s’affiche en petit au-dessus, en direct</li>
+            <li>Avec Jaquette, Benne et Turbine installées, leurs boutons arrivent dans la barre</li>
             <li>Elle prend les couleurs de ton fond d’écran, ou celles que tu choisis</li>
             <li>Le dépôt garde un fichier sous la main : glisse-le sur la barre, reprends-le plus tard</li>
           </ul>
@@ -298,6 +313,39 @@ h2{font-size:32px;line-height:1.1;letter-spacing:-.015em;margin:0}
         </div>
       </div>
     </article>
+    <article class="appli" id="turbine">
+      <div class="tete">
+        <div class="nom">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#e02d1b"/><path d="M6.800 17.500h4.700l-1 7.500H5.800zM13.700 12.200h4.700L16.600 25h-4.700zM20.600 7h4.700l-2.500 18h-4.700z" fill="#fff"/></svg>
+          <div><h2>Turbine</h2><p>Un bouton pour booster ton PC</p></div>
+        </div>
+        <div><a class="bouton" data-appli="Turbine" href="https://github.com/Soukoumi/AllAppli/releases/download/Turbine-v1.0.0/Turbine.exe">Télécharger Turbine</a><span class="taille">Windows 10 et 11, environ 160 Mo</span></div>
+      </div>
+      <div class="scene" id="turbine-essai"><div id="compte" aria-live="polite"><b></b><i></i><p></p></div><div id="turbine-modes" role="group" aria-label="Modes"></div><button id="go"><span>Booster</span></button></div>
+      <p class="aide">Essaie : clique sur une bande pour la couper ou la garder, puis sur Booster. Les applis et les chiffres d’ici sont inventés.</p>
+      <div class="infos">
+        <div>
+          <h3>Ce que ça fait</h3>
+          <ul>
+            <li><b>Jeu</b> ferme les applis que tu choisis et met la puissance de Windows à fond quand le PC est branché</li>
+            <li><b>Connexion</b> coupe ce qui se sert d’Internet et, en Wi-Fi, demande à Windows de retenir ses grosses mises à jour. Ton débit n’augmente pas, il est moins partagé</li>
+            <li><b>Calme</b> baisse la puissance, l’écran à 60 images par seconde et la lumière</li>
+            <li>Elle ne force jamais une appli à se fermer : si tu as quelque chose à enregistrer, elle attend ta réponse</li>
+            <li>« Arrêter » remet tes réglages et rouvre tes applis</li>
+            <li>Le gain affiché est mesuré. S’il n’y en a pas, elle le dit</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Pour l’installer</h3>
+          <ol>
+            <li>Mets <b>Turbine.exe</b> dans un dossier où il restera, puis ouvre-le.</li>
+            <li>Elle s’ouvre ensuite depuis le menu Démarrer, ou avec son bouton dans Manège.</li>
+            <li>Avec un clic droit, tu peux allumer le mode Jeu tout seul quand un jeu s’ouvre.</li>
+            <li>Elle se met à jour toute seule au démarrage, et Windows peut afficher le même écran bleu que pour Vitrine.</li>
+          </ol>
+        </div>
+      </div>
+    </article>
   </main>
   <p class="suite">Les prochaines applis arriveront sur cette page.</p>
 </div>
@@ -419,6 +467,27 @@ const lache=()=>{if(!main)return;main.parti=main.v<-600;main=null;c.style.cursor
 c.addEventListener('pointerup',lache);c.addEventListener('pointercancel',lache);
 e.querySelector('button').onclick=remplit;addEventListener('resize',()=>{va();dessine()});
 new IntersectionObserver(v=>{la=v[0].isIntersecting;if(la&&!O.length&&dit.textContent.startsWith('Lance'))remplit();else if(la)va()},{threshold:.2}).observe(e)})();
+// Les modes de Turbine, en petit.
+(()=>{
+const e=document.getElementById('turbine-essai'),q=e.querySelector('#compte'),[b,u,p]=q.children,go=document.getElementById('go'),barre=document.getElementById('turbine-modes');
+const M={
+  Jeu:{f:'#e02d1b',u:'Go',n:5.2,t:'de mémoire libre',g:d=>d.toFixed(1).replace('.',',')+' Go de libre en plus',l:[['Navigateur','1,6 Go',1.6,'#f2b632',1],['Messages','1,1 Go',1.1,'#5f6bf0',0],['Musique','0,9 Go',.9,'#22b45a',1],['Photos','0,4 Go',.4,'#e86aa0',1]]},
+  Connexion:{f:'#1b45d8',u:'ms',n:41,t:'de ping',g:d=>d+' ms de ping en moins',l:[['Mises à jour','de Windows',12,'#35b6ff',1],['Nuage','6 liaisons',5,'#f2f2f4',1],['Musique','4 liaisons',2,'#22b45a',0]]},
+  Calme:{f:'#0f6b4b',u:'W',n:23,t:'consommés par le PC',g:d=>d+' W en moins',l:[['Puissance','plus douce',5,'#ff5a36',1],['144 images/s','vers 60',3,'#c9b6ff',1],['Lumière','vers 40 %',2,'#ffe169',1]]}};
+let nom='Jeu',on=false,B=[],vu=M.Jeu.n,im=0;
+const clair=h=>{const n=parseInt(h.slice(1),16);return .299*(n>>16)+.587*(n>>8&255)+.114*(n&255)>150},fmt=v=>M[nom].u==='Go'?v.toFixed(1).replace('.',','):Math.round(v);
+function compte(but){cancelAnimationFrame(im);(function pas(){vu+=(but-vu)*.12;if(Math.abs(but-vu)<.03)vu=but;b.textContent=fmt(vu);if(vu!==but)im=requestAnimationFrame(pas)})()}
+function pose(){
+  const m=M[nom],W=e.clientWidth,reste=B.filter(o=>!on||!o.l[4]),total=m.l.reduce((a,l)=>a+Math.sqrt(l[2]),0),large=on?Math.min(W*.5,B.length*58):W*.48;let x=-44;
+  B.forEach((o,i)=>{const part=on&&o.l[4];o.b.style.transform='skewX(-8deg)'+(part?` translateY(${i%2?112:-112}%)`:'');o.b.style.transitionDelay=part?i*50+'ms':'0s';o.b.disabled=on;o.b.setAttribute('aria-pressed',!!o.l[4]);
+    const c=o.l[4]||on?o.l[3]:'#2c2c32';o.b.style.background=c;o.b.style.color=clair(c)?'#000':'#fff';o.s.textContent=o.l[4]||on?o.l[1]:'gardé'});
+  reste.forEach((o,i)=>{const w=Math.max(40,large*Math.sqrt(o.l[2])/total)+(i?0:66);o.b.style.left=x+'px';o.b.style.width=w-4+'px';o.n.style.left=i?'':'calc(50% + 17px)';x+=w});
+  const g=Math.max(22,x+(on?34:22));q.style.left=g+'px';q.style.width=W-g-12+'px';q.style.setProperty('--t',Math.min(on?170:112,(W-g-12)/(m.u==='Go'?2.15:1.75))+'px');
+  const gain=m.l.reduce((a,l)=>a+(l[4]?l[2]:0),0);p.textContent=on?gain?m.g(gain):'Rien n’a été coupé':m.t;u.textContent=m.u;compte(on?nom==='Jeu'?m.n+gain:m.n-gain:m.n);
+  e.style.backgroundColor=on?m.f:'#0b0b0d';go.firstChild.textContent=on?'Arrêter':'Booster';[...barre.children].forEach(k=>k.setAttribute('aria-pressed',k.textContent===nom))}
+function mode(n){nom=n;on=false;vu=M[n].n;B.forEach(o=>o.b.remove());B=M[n].l.map(l=>{const k=document.createElement('button'),t=document.createElement('span'),i=document.createElement('small');k.className='tranche';t.append(l[0],i);k.append(t);k.onclick=()=>{l[4]=l[4]?0:1;pose()};e.insertBefore(k,q);return{b:k,n:t,s:i,l}});pose()}
+Object.keys(M).forEach(n=>{const k=document.createElement('button');k.textContent=n;k.onclick=()=>mode(n);barre.append(k)});
+go.onclick=()=>{on=!on;pose()};addEventListener('resize',pose);mode('Jeu')})();
 // Chaque bouton pointe vers la dernière version publiée de son appli ; sinon le lien écrit dans la page sert.
 fetch('https://api.github.com/repos/Soukoumi/AllAppli/releases?per_page=100').then(r=>r.ok?r.json():[]).then(l=>{
   const n=t=>t.split('-v').pop().split('.').map(Number);

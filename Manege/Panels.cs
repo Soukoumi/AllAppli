@@ -145,7 +145,9 @@ internal sealed class StartPanel : Panel2
     private readonly TextBlock hint = Say("Cherche une appli", 17, color: Dim), title = Say("", 13, color: Dim);
     private readonly WrapPanel grid = new();
     private readonly ScrollViewer scroll;
+    private readonly Border more;
     private Action? first;
+    private bool everything;
 
     internal StartPanel(App owner) : base(owner, 640, 0)
     {
@@ -157,8 +159,11 @@ internal sealed class StartPanel : Panel2
         var glass = Glyph("\uE721", 17);
         glass.Margin = new Thickness(2, 0, 12, 0);
         var bar = new Border { Background = Field, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 0, 12, 0), Height = 46, Child = Row((glass, Dock.Left), (box, Dock.Left)) };
-        title.Margin = new Thickness(8, 14, 0, 6);
-        scroll = new ScrollViewer { Height = 412, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Content = grid, Focusable = false };
+        more = Key2(Say("", 13, color: Dim), () => { everything = !everything; Show2(); scroll!.ScrollToTop(); });
+        (more.Padding, title.Margin) = (new Thickness(8, 4, 8, 4), new Thickness(8, 0, 0, 0));
+        var top = Row((more, Dock.Right), (title, Dock.Left));
+        top.Margin = new Thickness(0, 10, 0, 4);
+        scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Content = grid, Focusable = false };
         scroll.PreviewMouseWheel += (_, e) => { e.Handled = true; scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * 0.9); };
 
         var power = new StackPanel { Orientation = Orientation.Horizontal };
@@ -171,7 +176,7 @@ internal sealed class StartPanel : Panel2
         var foot = new Border { BorderBrush = Edge, BorderThickness = new Thickness(0, 1, 0, 0), Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(0, 10, 0, 0), Child = Row((power, Dock.Right), (settings, Dock.Left), (files, Dock.Left), (new Border(), Dock.Left)) };
 
         var all = new StackPanel();
-        foreach (var part in new UIElement[] { bar, title, scroll, foot }) all.Children.Add(part);
+        foreach (var part in new UIElement[] { bar, top, scroll, foot }) all.Children.Add(part);
         Fill(all);
         search.TextChanged += (_, _) => { hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Hidden; Show2(); };
         search.KeyDown += (_, e) => { if (e.Key == Key.Enter) first?.Invoke(); };
@@ -197,6 +202,7 @@ internal sealed class StartPanel : Panel2
 
     protected override void Refresh()
     {
+        everything = false;
         Library.Load(() => { if (Open) Show2(); });
         if (search.Text.Length > 0) search.Text = ""; else Show2();
         scroll.ScrollToTop();
@@ -220,8 +226,14 @@ internal sealed class StartPanel : Panel2
         grid.Children.Clear();
         first = null;
         var wanted = search.Text.Trim();
-        var apps = wanted.Length == 0 ? Library.All : Library.All.Select(a => (App: a, Rank: Rank(a.Name, wanted))).Where(a => a.Rank < 9).OrderBy(a => a.Rank).Select(a => a.App).ToList();
-        title.Text = Library.All.Count == 0 ? "Je cherche tes applis…" : wanted.Length == 0 ? "Toutes tes applis" : apps.Count == 0 ? "Aucune appli avec ce nom" : "Entrée ouvre la première";
+        var usual = wanted.Length == 0 && !everything ? Library.Usual(Owner2.Settings) : [];
+        // Sur un PC tout neuf, Windows n'a encore rien compté.
+        var few = usual.Count >= 4;
+        more.Visibility = wanted.Length == 0 && Library.All.Count > 0 && (few || everything) ? Visibility.Visible : Visibility.Hidden;
+        ((TextBlock)more.Child).Text = everything ? "Seulement les miennes" : "Tout voir";
+        scroll.Height = few || wanted.Length > 0 ? 296 : 412;
+        var apps = wanted.Length == 0 ? few ? usual : Library.All : Library.All.Select(a => (App: a, Rank: Rank(a.Name, wanted))).Where(a => a.Rank < 9).OrderBy(a => a.Rank).Select(a => a.App).ToList();
+        title.Text = Library.All.Count == 0 ? "Je cherche tes applis…" : wanted.Length == 0 ? few ? "Tes applis" : "Toutes les applis du PC" : apps.Count == 0 ? "Aucune appli avec ce nom" : "Entrée ouvre la première";
         foreach (var app in apps)
         {
             first ??= () => Go(app.Launch);
@@ -248,6 +260,18 @@ internal sealed class StartPanel : Panel2
         var item = new MenuItem { Header = "Garder dans la barre" };
         item.Click += (_, _) => Owner2.Pin(app.Launch);
         menu.Items.Add(item);
+        if (!everything && search.Text.Length == 0)
+        {
+            var hide = new MenuItem { Header = "Ne plus montrer ici" };
+            hide.Click += (_, _) => { Owner2.Settings.Unwanted.Add(app.Launch); Owner2.Settings.Save(); Show2(); };
+            menu.Items.Add(hide);
+        }
+        else if (Owner2.Settings.Unwanted.Contains(app.Launch))
+        {
+            var back = new MenuItem { Header = "Remontrer dans mes applis" };
+            back.Click += (_, _) => { Owner2.Settings.Unwanted.Remove(app.Launch); Owner2.Settings.Save(); };
+            menu.Items.Add(back);
+        }
         menu.IsOpen = true;
     }
 

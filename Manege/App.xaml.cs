@@ -29,6 +29,7 @@ public partial class App : Application
     private AppEntry? expected;
 
     internal BarView View => view;
+    internal Config Settings => config;
 
     protected override void OnStartup(StartupEventArgs e)
     {

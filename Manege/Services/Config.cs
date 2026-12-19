@@ -2,6 +2,12 @@ using System.Text.Json;
 
 namespace Manege.Services;
 
+internal sealed class Usage
+{
+    public double Minutes { get; set; }
+    public double Seen { get; set; }
+}
+
 internal sealed class Config
 {
     // Les applis gardées dans la barre, même fermées. Null au premier lancement : on reprend celles de Windows.
@@ -16,6 +22,10 @@ internal sealed class Config
     public string? BarColor { get; set; }
     public string? WaveColor { get; set; }
     public string? WaveEnd { get; set; }
+    // Le temps passé dans chaque appli, pour montrer les habituelles en premier. Ça reste sur ce PC.
+    public Dictionary<string, Usage> Used { get; set; } = [];
+    // Celles qu'on ne veut plus voir dans le menu.
+    public List<string> Unwanted { get; set; } = [];
     public bool Sound { get; set; } = true;
     public bool StartKey { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;

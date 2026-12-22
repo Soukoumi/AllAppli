@@ -108,7 +108,8 @@ internal sealed class GroupPanel
         back.Opacity = content.Opacity = Unseen;
         group.Opacity = 1;
         if (active) popup.Show();
-        if (Stale) Widgets.PreparePanel(group);
+        if (Stale) Widgets.DropPanel(group);
+        group.RestPanel();
     }
 
     internal void Dispose()

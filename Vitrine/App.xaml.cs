@@ -90,6 +90,7 @@ public partial class App : Application
         Save(); // Masque les raccourcis déjà rangés dans un groupe.
         if (Board.HiddenByVitrine.Count > 0) DesktopIcons.Refresh();
         FollowDesktop();
+        _ = UncoverAsync();
         CreateTray();
         try { ShellMenu.Register(); } catch { }
         ShellMenu.Listen(AddFromDesktop);
@@ -110,6 +111,14 @@ public partial class App : Application
         else if (Board.AutoUpdate) CheckForUpdate();
         hotkey = new HotkeyService(() => Peek(!DesktopPin.Peeking));
         if (!e.Args.Contains("--autostart") && asked is null && !Board.Locked) Peek(true);
+        _ = TidyAsync();
+    }
+
+    // Tout est posé : ce qui n'a servi qu'à l'ouverture est rendu au PC.
+    private static async Task TidyAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(20));
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
     private async void CheckForUpdate()
@@ -174,11 +183,12 @@ public partial class App : Application
         return window;
     }
 
-    internal void AddWidget(string type, Point? near)
+    internal void AddWidget(string type, Point? near, string? style = null)
     {
         var area = SystemParameters.WorkArea;
         var position = near ?? new Point(area.Left + area.Width / 2 - 160 + Random.Shared.Next(60), area.Top + area.Height / 2 - 140 + Random.Shared.Next(60));
         var config = new WidgetConfig { Type = type, X = position.X, Y = position.Y };
+        if (style is not null) Widgets.SetStyle(config, style);
         Board.Widgets.Add(config);
         Save();
         OpenSnapped(config);
@@ -215,6 +225,7 @@ public partial class App : Application
             var now = Present();
             foreach (var window in windows.Where(w => now.TryGetValue(w.Config, out var after) && present.TryGetValue(w.Config, out var before) && after != before).ToList()) window.Rebuild();
             present = now;
+            _ = UncoverAsync();
         };
         watchers = DesktopIcons.Watch(() => Dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); }));
     }
@@ -273,9 +284,38 @@ public partial class App : Application
             await Task.Delay(250);
             foreach (var back in places.Keys.Where(p => Board.HiddenByVitrine.Contains(p)).ToList()) places.Remove(back); // Déjà regroupée.
             if (places.Count == 0) break;
-            places = PlacesOf(DesktopIcons.Place(places).Where(places.ContainsKey));
+            places = PlacesOf(DesktopIcons.Place(places, Cards()).Where(places.ContainsKey));
         }
         iconsRead = DateTime.MinValue;
+    }
+
+    private List<Rect> Cards() => windows.Where(w => w.IsVisible).Select(w => CardOf(w, w.Left, w.Top)).ToList();
+
+    private bool uncovering;
+
+    // Windows pose les nouvelles applis dans la première case libre, sans voir les widgets : on sort celles qui sont dessous.
+    private async Task UncoverAsync()
+    {
+        if (Store.Capture || Board.BehindIcons || uncovering) return;
+        uncovering = true;
+        try
+        {
+            // Windows met parfois un moment à montrer une nouvelle icône : on regarde plusieurs fois.
+            for (var tries = 0; tries < 3 && !quitting; tries++)
+            {
+                await Task.Delay(1200);
+                if (windows.Any(w => w.IsDragging) || DesktopIcons.MouseDown) continue;
+                iconsRead = DateTime.MinValue;
+                var cards = Cards();
+                var under = Icons().Where(i => DesktopIcons.Under(i.Value, cards)).ToDictionary(i => i.Key, i => new[] { i.Value.X, i.Value.Y }, StringComparer.OrdinalIgnoreCase);
+                if (under.Count == 0) continue;
+                if (!DesktopIcons.AutoArranged) DesktopIcons.Place(under, cards);
+                // Windows range les icônes tout seul : c'est le widget qui se pousse.
+                else foreach (var window in windows.Where(w => w.IsVisible && under.Values.Any(p => DesktopIcons.Under(new Rect(p[0], p[1], DesktopIcons.IconSize, DesktopIcons.IconSize), [CardOf(w, w.Left, w.Top)]))).ToList()) SnapToGrid(window);
+                iconsRead = DateTime.MinValue;
+            }
+        }
+        finally { uncovering = false; }
     }
 
     internal void ReadIcons() => Icons();
@@ -430,7 +470,7 @@ public partial class App : Application
     {
         if (!Rect.Inflate(SystemParameters.WorkArea, 1, 1).Contains(card) && SystemParameters.WorkArea.Contains(before)) return false;
         var busy = windows.Where(w => w != window && w.IsVisible).Select(w => CardOf(w, w.Left, w.Top));
-        if (!Board.BehindIcons) busy = busy.Concat(Icons().Values.Select(i => new Rect(i.X - 8, i.Y, i.Width + 16, i.Height + 30)));
+        if (!Board.BehindIcons) busy = busy.Concat(Icons().Values.Select(DesktopIcons.Area));
         var inside = card.Width > 4 && card.Height > 4 ? Rect.Inflate(card, -2, -2) : card;
         return !busy.Any(b => b.IntersectsWith(inside) && !b.IntersectsWith(Rect.Inflate(before, -2, -2)));
     }
@@ -460,7 +500,7 @@ public partial class App : Application
         var cards = windows.Where(w => w != window && w.IsVisible).Select(w => CardOf(w, w.Left, w.Top)).ToList();
         var busy = cards.ToList();
         // On ne recouvre pas non plus les icônes de Windows ni leur nom.
-        if (!Board.BehindIcons) busy.AddRange(Icons().Values.Select(i => new Rect(i.X - 8, i.Y, i.Width + 16, i.Height + 30)));
+        if (!Board.BehindIcons) busy.AddRange(Icons().Values.Select(DesktopIcons.Area));
 
         static List<double> Stops(double wanted, double length, double start, double low, double high, IEnumerable<(double Near, double Far)> others)
         {
@@ -743,7 +783,11 @@ public partial class App : Application
         menu.Items.Add(new Forms.ToolStripSeparator());
         var add = new Forms.ToolStripMenuItem("Ajouter un widget");
         foreach (var (type, name) in Widgets.Catalog)
-            add.DropDownItems.Add(name, null, (_, _) => AddWidget(type, null));
+        {
+            var item = new Forms.ToolStripMenuItem(name);
+            foreach (var (key, label) in Widgets.Styles(type)) item.DropDownItems.Add(label, null, (_, _) => AddWidget(type, null, key));
+            add.DropDownItems.Add(item);
+        }
         menu.Items.Add(add);
         menu.Items.Add(new Forms.ToolStripMenuItem(Board.Locked ? "Déverrouiller les widgets" : "Verrouiller les widgets", null, (_, _) => SetLocked(!Board.Locked)));
         if (Board.BehindIcons) menu.Items.Add(new Forms.ToolStripMenuItem("Derrière les icônes du bureau", null, (_, _) =>

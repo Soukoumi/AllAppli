@@ -20,8 +20,16 @@ public sealed class WidgetWindow : Window
     internal Action? Clicked { get; set; }
     // Une appli s'ouvre au double-clic, comme sur le bureau : la déplacer ne la lance jamais.
     internal Action? DoubleClicked { get; set; }
-    // Le grand panneau d'un groupe, fabriqué d'avance pour s'ouvrir tout de suite.
+    // Le grand panneau d'un groupe. Il pèse lourd en mémoire : il n'existe que quand la souris est dans le coin.
     internal GroupPanel? Panel { get; set; }
+    private readonly DispatcherTimer rest = new() { Interval = TimeSpan.FromSeconds(20) };
+
+    internal void RestPanel()
+    {
+        rest.Stop();
+        rest.Start();
+    }
+
     private long lastPress = long.MinValue / 2;
 
     // Vrai si cet appui est le deuxième d'un double-clic, et alors l'appli s'ouvre.
@@ -72,6 +80,17 @@ public sealed class WidgetWindow : Window
             SourceInitialized += (_, _) => DesktopPin.Pin(this, noActivate: config.Type != "notes");
             Loaded += (_, _) => Place();
         }
+        if (config.Type == "group")
+        {
+            MouseEnter += (_, _) => { if (Panel is null && Widgets.StyleOf(Config) == "Dossier") Widgets.PreparePanel(this); };
+            MouseLeave += (_, _) => RestPanel();
+            rest.Tick += (_, _) =>
+            {
+                if (IsMouseOver || Panel is { IsOpen: true }) return;
+                rest.Stop();
+                Widgets.DropPanel(this);
+            };
+        }
         MouseLeftButtonDown += OnMouseDown;
         // On peut aussi lâcher une icône du bureau ou un fichier de l'explorateur sur un widget.
         AllowDrop = true;
@@ -99,7 +118,7 @@ public sealed class WidgetWindow : Window
         // Pendant qu'on traîne une appli, celle qu'on survole grossit : c'est là que le groupe se créera.
         // Le quadrillage n'apparaît qu'au premier vrai mouvement, pas à chaque clic.
         LocationChanged += (_, _) => { if (dragging) Host.DragUpdate(this); };
-        Closed += (_, _) => { StopTimers(); Panel?.Dispose(); };
+        Closed += (_, _) => { StopTimers(); rest.Stop(); Panel?.Dispose(); };
         BuildFrame();
         Rebuild();
     }
@@ -120,7 +139,8 @@ public sealed class WidgetWindow : Window
     internal void Every(TimeSpan interval, Action action)
     {
         var timer = new DispatcherTimer { Interval = interval };
-        timer.Tick += (_, _) => action();
+        // Caché par un jeu ou une fenêtre : inutile de redessiner toutes les secondes.
+        timer.Tick += (_, _) => { if (interval.TotalSeconds > 2 || Store.Capture || !DesktopPin.Covered(this)) action(); };
         timer.Start();
         timers.Add(timer);
     }
@@ -450,6 +470,16 @@ public sealed class WidgetWindow : Window
         Dispatcher.InvokeAsync(() => Host.KeepInside(this), DispatcherPriority.Loaded);
     }
 
+    // Un autre style n'a pas la même forme : il lui faut une place libre.
+    private void ChangeStyle(string style)
+    {
+        if (Widgets.StyleOf(Config) == style) return;
+        Widgets.SetStyle(Config, style);
+        Host.Save();
+        Rebuild();
+        Dispatcher.InvokeAsync(() => Host.SnapToGrid(this), DispatcherPriority.Loaded);
+    }
+
     private void Option(string key, string value)
     {
         Config.Set(key, value);
@@ -461,6 +491,13 @@ public sealed class WidgetWindow : Window
     {
         var menu = ContextMenu!;
         menu.Items.Clear();
+        if (Config.Type != "photo")
+        {
+            var styles = new MenuItem { Header = "Style" };
+            foreach (var (key, label) in Widgets.Styles(Config.Type))
+                styles.Items.Add(Item(label, () => ChangeStyle(key), Widgets.StyleOf(Config) == key));
+            menu.Items.Add(styles);
+        }
         switch (Config.Type)
         {
             case "photo":
@@ -476,7 +513,7 @@ public sealed class WidgetWindow : Window
                 if (Config.Image is not null) menu.Items.Add(Item("Enlever l’image", () => { Config.Image = null; Changed(); }));
                 menu.Items.Add(new Separator());
                 menu.Items.Add(Choices("Forme", [("Carré", "Carrée"), ("Rond", "Ronde"), ("Portrait", "Portrait"), ("Paysage", "Paysage")], "shape", "Carré"));
-                menu.Items.Add(Choices("Cadre", [("Aucun", "Aucun"), ("Fin", "Fin"), ("Polaroid", "Polaroid")], "frame", "Fin"));
+                menu.Items.Add(Choices("Cadre", [("Aucun", "Aucun"), ("Fin", "Fin"), ("Polaroid", "Polaroid"), ("Tableau", "Tableau")], "frame", "Fin"));
                 if (Config.Get("frame", "Fin") == "Polaroid")
                 {
                     menu.Items.Add(Item("Écrire une légende…", () => Ask("Légende de l’image", "caption", "")));
@@ -487,7 +524,6 @@ public sealed class WidgetWindow : Window
             case "shortcut":
                 menu.Items.Add(Item("Choisir une appli ou un fichier…", () => Widgets.ChooseTarget(this)));
                 menu.Items.Add(Item("Renommer…", () => Ask("Nom du raccourci", "name", "")));
-                menu.Items.Add(Choices("Style", [("Logo", "Juste le logo"), ("Carte", "Logo dans une carte")], "style", "Logo"));
                 if (Config.Options.ContainsKey("showname")) menu.Items.Add(Toggle("Afficher le nom", "showname", Config.Get("style", "Logo") == "Logo" ? "non" : "oui"));
                 if (Config.Target is not null) menu.Items.Add(Item("Enlever l’appli", () => { Config.Target = null; Changed(); }));
                 break;
@@ -514,7 +550,9 @@ public sealed class WidgetWindow : Window
                 if (Config.Options.ContainsKey("weight")) menu.Items.Add(Choices("Chiffres", [("Gras", "Gras"), ("Fins", "Fins")], "weight", "Gras"));
                 break;
             case "notes":
-                menu.Items.Add(Item("Renommer…", () => Ask("Titre des notes", "title", "Notes")));
+                if (Widgets.StyleOf(Config) != "Postit") menu.Items.Add(Item("Renommer…", () => Ask("Titre des notes", "title", "Notes")));
+                if (Widgets.StyleOf(Config) == "Liste" && Config.Text.Contains(Widgets.Done))
+                    menu.Items.Add(Item("Enlever ce qui est coché", () => { Config.Text = string.Join('\n', Widgets.LinesOf(Config).Where(l => !l.StartsWith(Widgets.Done))); Changed(); }));
                 menu.Items.Add(Choices("Taille du texte", [("Petit", "Petit"), ("Normal", "Normal"), ("Grand", "Grand")], "textsize", "Normal"));
                 break;
             case "calendar":
@@ -567,7 +605,11 @@ public sealed class WidgetWindow : Window
 
         var add = new MenuItem { Header = "Ajouter un widget" };
         foreach (var (type, name) in Widgets.Catalog)
-            add.Items.Add(Item(name, () => Host.AddWidget(type, new Point(Left + 40, Top + 40))));
+        {
+            var item = new MenuItem { Header = name };
+            foreach (var (key, label) in Widgets.Styles(type)) item.Items.Add(Item(label, () => Host.AddWidget(type, new Point(Left + 40, Top + 40), key)));
+            add.Items.Add(item);
+        }
         menu.Items.Add(add);
         menu.Items.Add(Item("Dupliquer ce widget", () => Host.Duplicate(Config)));
         menu.Items.Add(Item(Host.Board.Locked ? "Déverrouiller les widgets" : "Verrouiller les widgets", () => Host.SetLocked(!Host.Board.Locked)));

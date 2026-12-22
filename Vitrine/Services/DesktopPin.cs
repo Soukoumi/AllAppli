@@ -166,6 +166,25 @@ internal static class DesktopPin
     // Un widget n'a pas le clavier : WPF ne voit donc pas toujours la touche Ctrl.
     internal static bool CtrlDown => (GetAsyncKeyState(0x11) & 0x8000) != 0;
 
+    // Vrai si d'autres fenêtres cachent le widget. On regarde cinq points : le bureau ou un widget à un seul suffit pour dire non.
+    internal static bool Covered(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (Peeking || !GetWindowRect(handle, out var r)) return false;
+        var (w, h) = (r.Right - r.Left, r.Bottom - r.Top);
+        foreach (var (x, y) in new[] { (0.5, 0.5), (0.15, 0.2), (0.85, 0.2), (0.15, 0.8), (0.85, 0.8) })
+        {
+            var top = GetAncestor(WindowFromPoint(new NativePoint { X = r.Left + (int)(w * x), Y = r.Top + (int)(h * y) }), 2);
+            if (top == IntPtr.Zero) return false;
+            GetWindowThreadProcessId(top, out var owner);
+            if (owner == (uint)Environment.ProcessId || top == FindWindow("Progman", null) || FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return false;
+        }
+        return true;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+
     // Vrai si on vient de cliquer sur une fenêtre qui n’est pas à Vitrine.
     internal static bool ClickedElsewhere()
     {

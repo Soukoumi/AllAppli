@@ -16,7 +16,7 @@ using Path = System.IO.Path;
 
 namespace Vitrine;
 
-internal static class Widgets
+internal static partial class Widgets
 {
     internal static readonly (string Type, string Name)[] Catalog =
     [
@@ -128,6 +128,22 @@ internal static class Widgets
     {
         SetLook(window);
         window.Clicked = window.DoubleClicked = null;
+        return (window.Config.Type, StyleOf(window.Config)) switch
+        {
+            ("clock", "Aiguilles") => Hands(window),
+            ("clock", "Volets") => Flaps(window),
+            ("clock", "Pile") => Stacked(window),
+            ("calendar", "Jour") => Today(window),
+            ("calendar", "Semaine") => Week(window),
+            ("notes", "Liste") => CheckList(window),
+            ("shortcut", "Etiquette") when DesktopIcons.Exists(window.Config.Target) => Tag(window),
+            ("group", "Barre") when Here(window.Config).Count > 0 => Bar(window),
+            _ => Usual(window)
+        };
+    }
+
+    private static FrameworkElement Usual(WidgetWindow window)
+    {
         return window.Config.Type switch
         {
             "clock" => Clock(window),
@@ -182,7 +198,8 @@ internal static class Widgets
 
     private static DropShadowEffect Shadow() => new() { BlurRadius = 26, ShadowDepth = 5, Direction = 270, Opacity = 0.35 };
 
-    private static Border Card(double width, double height, UIElement child, double padding)
+    // Le fond d'un widget et son ombre, sans ce qu'il contient : l'ombre n'est pas recalculée quand un chiffre change.
+    private static Border Plate(double width, double height)
     {
         var theme = look.Theme;
         var bare = theme.Bare && look.Image is null;
@@ -202,15 +219,19 @@ internal static class Widgets
                 CornerRadius = new CornerRadius(Math.Max(0, radius - 1)),
                 Background = theme.LightText ? B("#70000000") : B("#A6FFFFFF"), Opacity = look.Opacity
             });
-        var content = new Border { Padding = new Thickness(padding), Child = child };
-        if (bare) content.Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 1, Direction = 270, Opacity = 0.85 };
-        inner.Children.Add(content);
         return new Border
         {
-            Width = width, Height = height, CornerRadius = new CornerRadius(radius), Background = background,
+            CornerRadius = new CornerRadius(radius), Background = background,
             BorderBrush = bare ? null : theme.Border, BorderThickness = new Thickness(bare ? 0 : 1), Child = inner,
-            Margin = new Thickness(18), Effect = look.Shadow && !bare ? Shadow() : null
+            Effect = look.Shadow && !bare ? Shadow() : null
         };
+    }
+
+    private static Grid Card(double width, double height, UIElement child, double padding)
+    {
+        var content = new Border { Padding = new Thickness(padding + 1), Child = child };
+        if (look.Theme.Bare && look.Image is null) content.Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 1, Direction = 270, Opacity = 0.85 };
+        return new Grid { Width = width, Height = height, Margin = new Thickness(18), Children = { Plate(width, height), content } };
     }
 
     private static TextBlock Text(string text, double size, Brush color, FontWeight weight) => new()
@@ -369,6 +390,16 @@ internal static class Widgets
                 {
                     Background = B("#FFFDF8"), Padding = new Thickness(12 * k, 12 * k, 12 * k, 0), CornerRadius = new CornerRadius(6 * k), Child = polaroid,
                     RenderTransform = new RotateTransform(double.TryParse(config.Get("tilt", "0"), out var tilt) ? tilt : 0), RenderTransformOrigin = new Point(0.5, 0.5)
+                };
+                break;
+            case "Tableau":
+                picture.CornerRadius = new CornerRadius(round ? radius : 0);
+                picture.Width = width;
+                picture.Height = height;
+                result = new Border
+                {
+                    Background = B("#FAF7F0"), BorderBrush = config.Theme == "Nuit" ? B("#2B2320") : theme.Background, BorderThickness = new Thickness(11 * k),
+                    Padding = new Thickness(20 * k), CornerRadius = new CornerRadius(round ? 999 : 0), Child = picture
                 };
                 break;
             case "Aucun":
@@ -532,7 +563,8 @@ internal static class Widgets
             grid.Children.Add(logo);
         }
         window.Clicked = () => OpenGroup(window);
-        PreparePanel(window);
+        DropPanel(window);
+        if (window.IsMouseOver) PreparePanel(window);
         var card = Card(width, height, grid, 12 * k);
         card.Cursor = Cursors.Hand;
         var stack = new StackPanel();
@@ -554,8 +586,8 @@ internal static class Widgets
         window.Panel.Open(new Rect(new Point(window.Left + 18, window.Top + 18), Part(window.Config, default)));
     }
 
-    // Refait le panneau d'avance, quand le PC n'a rien d'autre à faire.
-    internal static void PreparePanel(WidgetWindow window)
+    // Le panneau ne montre plus la bonne chose, ou ne sert plus. Ouvert, on attend qu'il se ferme.
+    internal static void DropPanel(WidgetWindow window)
     {
         if (window.Panel is { IsOpen: true } open)
         {
@@ -564,9 +596,14 @@ internal static class Widgets
         }
         window.Panel?.Dispose();
         window.Panel = null;
+    }
+
+    // Fabrique le panneau d'avance quand la souris arrive sur le groupe : au clic, il est déjà là.
+    internal static void PreparePanel(WidgetWindow window)
+    {
         window.Dispatcher.InvokeAsync(() =>
         {
-            if (window.Panel is null && window.IsVisible && !Application.Current.Windows.OfType<WidgetWindow>().Any(w => w.IsDragging) && Here(window.Config).Count > 0) window.Panel = BuildPanel(window);
+            if (window.Panel is null && window.IsVisible && window.IsMouseOver && !Application.Current.Windows.OfType<WidgetWindow>().Any(w => w.IsDragging) && Here(window.Config).Count > 0) window.Panel = BuildPanel(window);
         }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
@@ -660,9 +697,8 @@ internal static class Widgets
         {
             Content = panel, MaxHeight = SystemParameters.WorkArea.Height * 0.65, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false
         });
-        var card = Card(0, 0, new Grid(), 0);
-        card.Width = double.NaN;
-        card.Height = double.NaN;
+        var card = Plate(0, 0);
+        card.Margin = new Thickness(18);
         card.CornerRadius = new CornerRadius(Math.Min(look.Radius, 30));
         if (solid)
         {
@@ -734,7 +770,8 @@ internal static class Widgets
         var head = Text(config.Get("title", "Notes"), 14 * k, theme.Muted, FontWeights.SemiBold);
         head.Margin = new Thickness(2, 0, 0, 6 * k);
         DockPanel.SetDock(head, Dock.Top);
-        dock.Children.Add(head);
+        var sticky = StyleOf(config) == "Postit";
+        if (!sticky) dock.Children.Add(head);
         var box = new TextBox
         {
             Text = config.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Background = Brushes.Transparent,
@@ -755,7 +792,15 @@ internal static class Widgets
         area.Children.Add(box);
         area.Children.Add(hint);
         dock.Children.Add(area);
-        return Card(280 * look.W, 240 * look.H, dock, 22 * k);
+        if (!sticky) return Card(280 * look.W, 240 * look.H, dock, 22 * k);
+        // Un carré de papier, tenu par un bout de scotch.
+        var paper = Card(230 * look.W, 230 * look.H, dock, 26 * k);
+        paper.Children.Add(new Border
+        {
+            Width = 78 * k, Height = 22 * k, Margin = new Thickness(0, -10 * k, 0, 0), Background = B("#A8F5F1E4"), IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top
+        });
+        return paper;
     }
 
     // ---------- Calendrier ----------
@@ -832,7 +877,7 @@ internal static class Widgets
 
     // Ce qu'on a entendu en dernier, et sa pochette.
     private static NowPlaying? heard;
-    private static (string Title, BitmapImage? Image) sleeve = ("", null);
+    private static (int Edition, BitmapImage? Image) sleeve = (-1, null);
 
     private static FrameworkElement Music(WidgetWindow window)
     {
@@ -840,15 +885,27 @@ internal static class Widgets
         var theme = look.Theme;
         var showCover = config.Get("cover", "oui") == "oui";
         var showControls = config.Get("controls", "oui") == "oui";
-        var (width, height) = ((showCover ? 380 : 300) * look.W, (showControls ? 126 : 96) * look.H);
+        var style = StyleOf(config);
+        var card = style == "Carte";
+        var (width, height) = style switch
+        {
+            "Disque" => (250 * look.W, 364 * look.H),
+            "Cassette" => (310 * look.W, 206 * look.H),
+            "Mini" => (300 * look.W, 64 * look.H),
+            _ => ((showCover ? 380 : 300) * look.W, (showControls ? 126 : 96) * look.H)
+        };
+        if (!card) showCover = style != "Cassette";
         // Plus haut que large : la pochette passe au-dessus du titre.
-        var tall = showCover && height > width * 0.95;
+        var tall = card && showCover && height > width * 0.95;
         var k = tall ? Math.Min(width / 250, height / 260) : look.K;
         var placeholder = G("#FF6FA5", "#8B7CFF");
         var note = Icon("", 30 * k, Brushes.White);
         // La pochette grandit avec la hauteur, sans manger la place du titre.
         var side = tall ? Math.Min(width - 40 * k, height - (showControls ? 164 : 120) * k) : Math.Max((showControls ? 78 : 54) * k, Math.Min(height - 48 * k, width - 40 * k - 226 * k));
-        var cover = new Border { Width = side, Height = side, CornerRadius = new CornerRadius(Math.Min(18 * k, look.Radius)), Background = placeholder, Child = note };
+        if (style == "Disque") side = 92 * k;
+        if (style == "Mini") side = 42 * k;
+        var cover = new Border { Width = side, Height = side, CornerRadius = new CornerRadius(card ? Math.Min(18 * k, look.Radius) : side / 2), Background = placeholder, Child = note };
+        if (style == "Mini") note.FontSize = 18 * k;
         var title = Text("Rien en lecture", 17 * k, theme.Foreground, FontWeights.Bold);
         var artist = Text("Lance une musique", 13 * k, theme.Muted, FontWeights.Normal);
         var play = Icon("", 18 * k, theme.OnAccent);
@@ -865,6 +922,7 @@ internal static class Widgets
         var inset = Math.Max(0, bend - Math.Sqrt(bend * bend - (bend - lift) * (bend - lift)) + 8 * k - 20 * k);
         track.Margin = new Thickness(inset, 0, inset, -11 * k);
         NowPlaying? current = null;
+        Action<double>? wound = null;
         void Tick()
         {
             // Une radio ou un direct n'a pas de durée : on n'affiche rien.
@@ -875,8 +933,9 @@ internal static class Widgets
             time.Text = $"{Minutes(position)} / {Minutes(current.Length)}";
             var share = position / current.Length;
             (done.Width, rest.Width) = (new GridLength(share, GridUnitType.Star), new GridLength(1 - share, GridUnitType.Star));
+            wound?.Invoke(share);
         }
-        var last = "";
+        var last = -1;
         void Show(NowPlaying? now)
         {
             current = now;
@@ -886,7 +945,7 @@ internal static class Widgets
                 title.Text = "Rien en lecture";
                 artist.Text = "Lance une musique";
                 play.Text = "";
-                if (last.Length > 0) { last = ""; cover.Background = placeholder; note.Visibility = Visibility.Visible; }
+                if (last >= 0) { last = -1; cover.Background = placeholder; note.Visibility = Visibility.Visible; }
                 return;
             }
             title.Text = now.Title;
@@ -901,56 +960,74 @@ internal static class Widgets
         async void Refresh()
         {
             Show(heard = await MediaService.GetAsync());
-            if (heard is not { } now || now.Title == last || !showCover) return;
-            last = now.Title;
+            if (heard is not { } now || now.Edition == last || !showCover) return;
+            last = now.Edition;
             var image = await MediaService.CoverAsync();
-            sleeve = (now.Title, image);
+            sleeve = (now.Edition, image);
             Paint(image);
         }
         async void Do(Func<Task> action) { await action(); await Task.Delay(350); Refresh(); }
 
-        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = tall ? new Thickness(0, 14 * k, 0, 0) : new Thickness(showCover ? 16 * k : 4 * k, 0, 0, 0) };
-        texts.Children.Add(title);
-        texts.Children.Add(showControls ? artist : Beside(artist, time));
-        if (showControls)
+        UIElement content;
+        if (!card)
         {
-            Brush arrows = theme.Foreground;
-            try { if (config.Get("arrows", "") is { Length: > 0 } chosen) arrows = B(chosen); } catch (FormatException) { }
-            var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3 * k, 0, 0) };
-            controls.Children.Add(Tap(Icon("", 15 * k, arrows), 34 * k, Brushes.Transparent, () => Do(MediaService.PreviousAsync)));
-            var playButton = Tap(play, 38 * k, theme.Accent, () => Do(MediaService.PlayPauseAsync));
-            playButton.Margin = new Thickness(6 * k, 0, 6 * k, 0);
-            controls.Children.Add(playButton);
-            controls.Children.Add(Tap(Icon("", 15 * k, arrows), 34 * k, Brushes.Transparent, () => Do(MediaService.NextAsync)));
-            texts.Children.Add(Beside(controls, time));
+            var player = new Player(title, artist, play, time, track, cover, () => current?.Playing == true, () => Do(MediaService.PlayPauseAsync), () => Do(MediaService.PreviousAsync), () => Do(MediaService.NextAsync));
+            content = style switch { "Disque" => Record(window, player, k), "Cassette" => Tape(window, player, k, out wound), _ => Slim(player, k) };
         }
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        if (showCover) grid.Children.Add(cover);
-        if (tall)
+        else content = Usually();
+        UIElement Usually()
         {
-            grid.Children.Clear();
-            var pile = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { cover, texts } };
-            Grid.SetColumnSpan(pile, 2);
-            grid.Children.Add(pile);
+            var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = tall ? new Thickness(0, 14 * k, 0, 0) : new Thickness(showCover ? 16 * k : 4 * k, 0, 0, 0) };
+            texts.Children.Add(title);
+            texts.Children.Add(showControls ? artist : Beside(artist, time));
+            if (showControls)
+            {
+                Brush arrows = theme.Foreground;
+                try { if (config.Get("arrows", "") is { Length: > 0 } chosen) arrows = B(chosen); } catch (FormatException) { }
+                var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3 * k, 0, 0) };
+                controls.Children.Add(Tap(Icon("", 15 * k, arrows), 34 * k, Brushes.Transparent, () => Do(MediaService.PreviousAsync)));
+                var playButton = Tap(play, 38 * k, theme.Accent, () => Do(MediaService.PlayPauseAsync));
+                playButton.Margin = new Thickness(6 * k, 0, 6 * k, 0);
+                controls.Children.Add(playButton);
+                controls.Children.Add(Tap(Icon("", 15 * k, arrows), 34 * k, Brushes.Transparent, () => Do(MediaService.NextAsync)));
+                texts.Children.Add(Beside(controls, time));
+            }
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            if (showCover) grid.Children.Add(cover);
+            if (tall)
+            {
+                grid.Children.Clear();
+                var pile = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { cover, texts } };
+                Grid.SetColumnSpan(pile, 2);
+                grid.Children.Add(pile);
+            }
+            else
+            {
+                Grid.SetColumn(texts, 1);
+                grid.Children.Add(texts);
+            }
+            Grid.SetColumnSpan(track, 2);
+            grid.Children.Add(track);
+            return grid;
         }
-        else
-        {
-            Grid.SetColumn(texts, 1);
-            grid.Children.Add(texts);
-        }
-        Grid.SetColumnSpan(track, 2);
-        grid.Children.Add(track);
         // Redessiné pendant qu'on l'étire : il repart de ce qu'il montrait, sans clignoter.
         if (heard is not null)
         {
             Show(heard);
-            if (showCover && sleeve.Image is not null && sleeve.Title == heard.Title) { last = heard.Title; Paint(sleeve.Image); }
+            if (showCover && sleeve.Image is not null && sleeve.Edition == heard.Edition) { last = heard.Edition; Paint(sleeve.Image); }
         }
         Refresh();
         window.Every(TimeSpan.FromSeconds(2), Refresh);
         if (showTime) window.Every(TimeSpan.FromSeconds(1), Tick);
-        return Card(width, height, grid, 20 * k);
+        var whole = Card(width, height, content, style switch { "Mini" => 11 * k, "Cassette" => 14 * k, _ => 20 * k });
+        // Un GIF de fond doit continuer à bouger.
+        if (style is "Disque" or "Cassette" && look.Image?.HasAnimatedProperties != true)
+        {
+            whole.Children.RemoveAt(0);
+            whole.Children.Insert(0, Still(Plate(width, height), width, height, 18));
+        }
+        return whole;
     }
 }

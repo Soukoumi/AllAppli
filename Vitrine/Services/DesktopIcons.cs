@@ -195,7 +195,8 @@ internal static class DesktopIcons
 
     // Remet chaque icône où elle était, ou juste à côté si une autre a pris la place.
     // Renvoie celles que Windows n'affiche pas encore.
-    internal static List<string> Place(IReadOnlyDictionary<string, double[]> places)
+    // « busy » : ce que les widgets recouvrent, où aucune icône ne doit finir.
+    internal static List<string> Place(IReadOnlyDictionary<string, double[]> places, IReadOnlyList<System.Windows.Rect>? busy = null)
     {
         var missing = places.Keys.ToList();
         try
@@ -218,18 +219,16 @@ internal static class DesktopIcons
                 }
                 var taken = items.Where(i => !places.ContainsKey(i.Name)).Select(i => i.At).ToList();
                 GetClientRect(list, out var area);
+                var corner = default(NativePoint);
+                ClientToScreen(list, ref corner);
+                var size = IconSize;
+                bool Covered(NativePoint p) => busy is not null && Under(new System.Windows.Rect((p.X + corner.X) / dpi, (p.Y + corner.Y) / dpi, size, size), busy);
                 foreach (var (pidl, name, _) in items)
                 {
                     if (!places.TryGetValue(name, out var place)) continue;
                     var wanted = new NativePoint { X = (int)Math.Round(place[0] * dpi), Y = (int)Math.Round(place[1] * dpi) };
                     ScreenToClient(list, ref wanted);
-                    var spot = (from dx in Enumerable.Range(-12, 25)
-                                from dy in Enumerable.Range(-12, 25)
-                                let p = new NativePoint { X = wanted.X + dx * step.X, Y = wanted.Y + dy * step.Y }
-                                where dx == 0 && dy == 0 || p.X >= 0 && p.Y >= 0 && p.X + step.X <= area.Right && p.Y + step.Y <= area.Bottom
-                                where !taken.Any(t => Math.Abs(t.X - p.X) < step.X * 0.6 && Math.Abs(t.Y - p.Y) < step.Y * 0.6)
-                                orderby Math.Pow(p.X - wanted.X, 2) + Math.Pow(p.Y - wanted.Y, 2)
-                                select p).Append(wanted).First();
+                    var spot = Spot(wanted, step, area.Right, area.Bottom, taken, Covered);
                     taken.Add(spot);
                     view.SelectAndPositionItems(1, [pidl], [spot], 0x80);
                     missing.Remove(missing.First(m => m.Equals(name, StringComparison.OrdinalIgnoreCase)));
@@ -239,6 +238,29 @@ internal static class DesktopIcons
         }
         catch { }
         return missing;
+    }
+
+    // La case libre la plus proche de celle qu'on veut.
+    internal static NativePoint Spot(NativePoint wanted, NativePoint step, int right, int bottom, List<NativePoint> taken, Func<NativePoint, bool> covered) =>
+        (from dx in Enumerable.Range(-40, 81)
+         from dy in Enumerable.Range(-25, 51)
+         let p = new NativePoint { X = wanted.X + dx * step.X, Y = wanted.Y + dy * step.Y }
+         where dx == 0 && dy == 0 || p.X >= 0 && p.Y >= 0 && p.X + step.X <= right && p.Y + step.Y <= bottom
+         where !covered(p) && !taken.Any(t => Math.Abs(t.X - p.X) < step.X * 0.6 && Math.Abs(t.Y - p.Y) < step.Y * 0.6)
+         orderby Math.Pow(p.X - wanted.X, 2) + Math.Pow(p.Y - wanted.Y, 2)
+         select p).Append(wanted).First();
+
+    // La place d'une icône avec son nom.
+    internal static System.Windows.Rect Area(System.Windows.Rect icon) => new(icon.X - 8, icon.Y, icon.Width + 16, icon.Height + 30);
+
+    // Un widget posé pile contre l'icône ne la cache pas : on laisse quelques pixels.
+    internal static bool Under(System.Windows.Rect icon, IEnumerable<System.Windows.Rect> cards) =>
+        cards.Any(c => c.IntersectsWith(System.Windows.Rect.Inflate(Area(icon), -4, -4)));
+
+    // « Réorganiser automatiquement les icônes » : Windows remet alors chaque icône à sa place, on ne peut pas les bouger.
+    internal static bool AutoArranged
+    {
+        get { try { return View().GetAutoArrange() == 0; } catch { return false; } }
     }
 
     private static IFolderView View()
@@ -254,7 +276,7 @@ internal static class DesktopIcons
         return (IFolderView)active;
     }
 
-    [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] internal struct NativePoint { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)] private static extern void SHParseDisplayName(string name, IntPtr context, out IntPtr pidl, uint wanted, out uint found);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd, ref NativePoint point);
@@ -284,7 +306,9 @@ internal static class DesktopIcons
         void Items(); void GetSelectionMarkedItem(); void GetFocusedItem();
         void GetItemPosition(IntPtr pidl, out NativePoint point);
         void GetSpacing(out NativePoint step);
-        void GetDefaultSpacing(); void GetAutoArrange(); void SelectItem();
+        void GetDefaultSpacing();
+        [PreserveSig] int GetAutoArrange();
+        void SelectItem();
         void SelectAndPositionItems(uint count, [MarshalAs(UnmanagedType.LPArray)] IntPtr[] pidls, [MarshalAs(UnmanagedType.LPArray)] NativePoint[] points, uint flags);
     }
 

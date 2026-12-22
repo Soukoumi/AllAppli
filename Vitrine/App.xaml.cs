@@ -111,15 +111,20 @@ public partial class App : Application
         else if (Board.AutoUpdate) CheckForUpdate();
         hotkey = new HotkeyService(() => Peek(!DesktopPin.Peeking));
         if (!e.Args.Contains("--autostart") && asked is null && !Board.Locked) Peek(true);
-        _ = TidyAsync();
+        tidy.Tick += (_, _) =>
+        {
+            if (grid is { IsVisible: true }) return;
+            tidy.Stop();
+            // Même caché, le quadrillage garde une image de tout l'écran.
+            grid?.Close();
+            grid = null;
+            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        };
+        tidy.Start();
     }
 
-    // Tout est posé : ce qui n'a servi qu'à l'ouverture est rendu au PC.
-    private static async Task TidyAsync()
-    {
-        await Task.Delay(TimeSpan.FromSeconds(20));
-        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-    }
+    // Un moment après le dernier changement, ce qui n'a servi qu'à le faire est rendu au PC.
+    private readonly System.Windows.Threading.DispatcherTimer tidy = new() { Interval = TimeSpan.FromSeconds(20) };
 
     private async void CheckForUpdate()
     {
@@ -157,6 +162,9 @@ public partial class App : Application
     {
         HideGrouped();
         Store.Save(Board);
+        if (Store.Capture) return;
+        tidy.Stop();
+        tidy.Start();
     }
 
     private WidgetWindow Open(WidgetConfig config)
@@ -251,12 +259,18 @@ public partial class App : Application
     private Dictionary<string, Rect> icons = [];
     private DateTime iconsRead;
 
-    // Comme sur téléphone, une appli rangée dans un groupe n'est plus sur le bureau.
+    // Les icônes du bureau que Vitrine remplace : celles des groupes et celles des raccourcis.
+    // Un raccourci choisi dans le menu Démarrer remplace aussi l'icône du même nom sur le bureau.
+    internal static HashSet<string> Replaced(IEnumerable<WidgetConfig> widgets) => widgets
+        .SelectMany(c => c.Type == "group" ? c.Targets : c is { Type: "shortcut", Target: { } one }
+            ? DesktopIcons.OnDesktop(one) ? [one] : DesktopIcons.Folders.Select(f => Path.Combine(f, Path.GetFileName(one))).Where(File.Exists) : [])
+        .Where(DesktopIcons.IsDesktopApp).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    // Comme sur téléphone, une appli rangée dans un groupe ou devenue un raccourci n'est plus sur le bureau.
     private void HideGrouped()
     {
         if (Store.Capture) return;
-        var grouped = Board.Widgets.Where(c => c.Type == "group").SelectMany(c => c.Targets)
-            .Where(DesktopIcons.IsDesktopApp).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var grouped = Replaced(Board.Widgets);
         var entering = grouped.Where(path => !DesktopIcons.IsHidden(path)).ToList();
         if (entering.Count > 0)
         {
@@ -598,8 +612,8 @@ public partial class App : Application
                 var group = new WidgetConfig { Type = "group", X = config.X, Y = config.Y, Theme = "Verre" };
                 if (config.Target is not null) group.Targets.Add(config.Target);
                 group.Targets.AddRange(files.Where(f => !group.Targets.Contains(f)));
-                RemoveWidget(window);
                 Board.Widgets.Add(group);
+                RemoveWidget(window);
                 Save();
                 OpenSnapped(group);
                 return;
@@ -620,8 +634,8 @@ public partial class App : Application
             var app = dropped.Config.Target!;
             if (!Groupable(dropped) || Icons().FirstOrDefault(i => i.Value.Contains(center)).Key is not { } icon
                 || !DesktopIcons.IsApp(icon) || icon == DesktopIcons.RecycleBin || icon.Equals(app, StringComparison.OrdinalIgnoreCase)) return false;
-            RemoveWidget(dropped);
             GroupIcons(icon, [app]);
+            RemoveWidget(dropped);
             return true;
         }
         if (target.Config.Type == "group")
@@ -635,9 +649,9 @@ public partial class App : Application
         var group = new WidgetConfig { Type = "group", X = target.Config.X, Y = target.Config.Y, Theme = "Verre" };
         group.Targets.Add(target.Config.Target!);
         if (!group.Targets.Contains(dropped.Config.Target!)) group.Targets.Add(dropped.Config.Target!);
+        Board.Widgets.Add(group);
         RemoveWidget(dropped);
         RemoveWidget(target);
-        Board.Widgets.Add(group);
         Save();
         OpenSnapped(group);
         return true;

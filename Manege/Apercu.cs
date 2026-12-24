@@ -174,7 +174,8 @@ internal sealed class Apercu : Window
         catch { }
     }
 
-    private void Veil(int on) => DwmSetWindowAttribute(handle, 13, ref on, 4);
+    private void Veil(int on) => Veil(handle, on);
+    internal static void Veil(IntPtr window, int on) => DwmSetWindowAttribute(window, 13, ref on, 4);
 
     internal void Leave()
     {
@@ -186,7 +187,21 @@ internal sealed class Apercu : Window
     }
 
     private void Empty() { foreach (var tile in tiles) Free(tile); tiles.Clear(); row.Children.Clear(); tools.Children.Clear(); (player, volume, speaker, sound, song) = (null, null, null, null, null); }
-    private static void Free(Tile tile) { if (tile.Thumb != IntPtr.Zero) DwmUnregisterThumbnail(tile.Thumb); tile.Thumb = IntPtr.Zero; }
+    private static void Free(Tile tile) { Unhook(tile.Thumb); tile.Thumb = IntPtr.Zero; }
+
+    // ——— L'image en direct d'une fenêtre, dessinée par Windows par-dessus la nôtre ———
+
+    internal static IntPtr Hook(IntPtr target, IntPtr window) => DwmRegisterThumbnail(target, window, out var thumb) == 0 ? thumb : IntPtr.Zero;
+    internal static void Unhook(IntPtr thumb) { if (thumb != IntPtr.Zero) DwmUnregisterThumbnail(thumb); }
+    // Zéro quand Windows n'a plus l'image d'une fenêtre réduite.
+    internal static (int X, int Y) SizeOf(IntPtr thumb) => DwmQueryThumbnailSourceSize(thumb, out var s) == 0 && s.X > 40 && s.Y > 60 ? (s.X, s.Y) : (0, 0);
+
+    internal static void Place(IntPtr thumb, Rect box, double scale, bool shown)
+    {
+        if (thumb == IntPtr.Zero) return;
+        var p = new Properties { Flags = 0xD, Opacity = 255, Visible = shown ? 1 : 0, Target = new Zone { Left = (int)Math.Round(box.Left * scale), Top = (int)Math.Round(box.Top * scale), Right = (int)Math.Round(box.Right * scale), Bottom = (int)Math.Round(box.Bottom * scale) } };
+        DwmUpdateThumbnailProperties(thumb, ref p);
+    }
 
     // Suit les fenêtres qui s'ouvrent, se ferment, changent de nom ou de taille.
     private void Sync()
@@ -203,7 +218,7 @@ internal sealed class Apercu : Window
         {
             var title = Windows32.TitleOf(tile.Window);
             if (tile.Title.Text != title) tile.Title.Text = title;
-            var size = DwmQueryThumbnailSourceSize(tile.Thumb, out var s) == 0 && s.X > 40 && s.Y > 60 ? (s.X, s.Y) : (0, 0);
+            var size = SizeOf(tile.Thumb);
             if (size == tile.Size) continue;
             tile.Size = size;
             changed = true;
@@ -250,8 +265,7 @@ internal sealed class Apercu : Window
         var fit = tile.Size.Y == 0 ? 0 : Math.Min(1, Math.Min(box.Width / tile.Size.X, box.Height / tile.Size.Y));
         var (w, h) = (tile.Size.X * fit, tile.Size.Y * fit);
         var (x, y) = (box.Left + (box.Width - w) / 2, box.Top + (box.Height - h) / 2);
-        var p = new Properties { Flags = 0xD, Opacity = 255, Visible = fit > 0 ? 1 : 0, Target = new Zone { Left = (int)Math.Round(x), Top = (int)Math.Round(y), Right = (int)Math.Round(x + w), Bottom = (int)Math.Round(y + h) } };
-        DwmUpdateThumbnailProperties(tile.Thumb, ref p);
+        Place(tile.Thumb, new Rect(x, y, w, h), 1, fit > 0);
     }
 
     private Tile Make(IntPtr hwnd)
@@ -283,9 +297,7 @@ internal sealed class Apercu : Window
         box.MouseLeave += (_, _) => box.Background = rest;
         box.MouseLeftButtonUp += (_, _) => { Leave(); Windows32.Show(hwnd); };
         box.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) Windows32.Close(hwnd); };
-        var tile = new Tile(hwnd, box, title, place, logo) { Size = (-1, 0) };
-        if (DwmRegisterThumbnail(handle, hwnd, out tile.Thumb) != 0) tile.Thumb = IntPtr.Zero;
-        return tile;
+        return new Tile(hwnd, box, title, place, logo) { Size = (-1, 0), Thumb = Hook(handle, hwnd) };
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct Size32 { public int X, Y; }

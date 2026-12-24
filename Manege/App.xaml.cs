@@ -32,8 +32,26 @@ public partial class App : Application
     internal BarView View => view;
     internal Apercu Preview => preview ??= new Apercu(this);
     // Pas d'aperçu pendant qu'on range, ni par-dessus un menu ou un panneau.
-    internal bool NoPreview => view.Busy || view.Sliding || view.Away || !window.IsVisible || menu is { IsOpen: true } || panels.Values.Any(p => p.IsVisible);
+    internal bool NoPreview => Raised || view.Busy || view.Sliding || view.Away || !window.IsVisible || menu is { IsOpen: true } || panels.Values.Any(p => p.IsVisible);
     internal Config Settings => config;
+
+    // ——— Le plein écran ———
+
+    internal Rideau? Curtain { get; private set; }
+    internal bool Raised => Curtain is not null;
+
+    internal Rideau Raise()
+    {
+        if (Curtain is { } here) return here;
+        preview?.Dismiss();
+        foreach (var panel in panels.Values) panel.Leave();
+        var curtain = new Rideau(this, handle);
+        curtain.Closed += (_, _) => Curtain = null;
+        return Curtain = curtain;
+    }
+
+    // Toutes les fenêtres, dans l'ordre de la barre.
+    internal IEnumerable<(AppEntry App, IntPtr Window)> OpenWindows() => apps.SelectMany(a => a.Windows.Where(IsWindow).OrderBy(h => h.ToInt64()).Select(h => (a, h)));
 
     // Le nom et le logo d'une appli : ceux de la barre si elle y est.
     private readonly Dictionary<string, AppEntry> described = new(StringComparer.OrdinalIgnoreCase);
@@ -369,7 +387,7 @@ public partial class App : Application
         var here = mouse.X >= 0 && mouse.X < width;
         var shown = !view.Away;
         var near = here && mouse.Y >= height - (shown ? (BarView.Low + 14) * scale : view.Singing ? BarView.EdgeHigh * scale : 2);
-        if (near || view.Busy || preview?.Shown is not null || panels.Values.Any(p => p.IsVisible) || picker is not null || menu is { IsOpen: true }) leftAt = now;
+        if (near || Raised || view.Busy || preview?.Shown is not null || panels.Values.Any(p => p.IsVisible) || picker is not null || menu is { IsOpen: true }) leftAt = now;
         var yielding = Yielding;
         var covered = reserved == 0 && front is { } w && w.Area.Bottom > height - BarView.Low * scale && w.Area.Right > 0 && w.Area.Left < width;
         view.Slide(yielding || covered && now - leftAt > 500);
@@ -382,6 +400,7 @@ public partial class App : Application
         preview?.Dismiss();
         app.Windows.RemoveAll(h => !IsWindow(h));
         if (app.Windows.Count == 0) { Open(app); return; }
+        if (Curtain is { } curtain) { curtain.Go(app); return; }
         var front = Windows32.Foreground;
         var at = app.Windows.IndexOf(front);
         if (at >= 0 && app.Windows.Count == 1) Windows32.Minimize(front);

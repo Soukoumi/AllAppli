@@ -122,6 +122,12 @@ internal static class Windows32
     internal static void MakeBar(IntPtr hwnd) => SetWindowLongPtr(hwnd, -20, new IntPtr(GetWindowLongPtr(hwnd, -20).ToInt64() | 0x80 | 0x08000000));
     internal static void KeepOnTop(IntPtr hwnd) => SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x13);
 
+    // Au moment où Windows range une fenêtre devant les autres (WM_WINDOWPOSCHANGING) : pas plus haut que celle-ci.
+    internal static void StayUnder(IntPtr position, IntPtr above)
+    {
+        if ((Marshal.ReadInt32(position, 2 * IntPtr.Size + 16) & 4) == 0) Marshal.WriteIntPtr(position, IntPtr.Size, above);
+    }
+
     internal static bool Launch(string target)
     {
         if (Config.Capture) return false;

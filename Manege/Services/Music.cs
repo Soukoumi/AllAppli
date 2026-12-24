@@ -8,7 +8,7 @@ namespace Manege.Services;
 internal static class Music
 {
     internal static readonly (Color, Color) Default = (Color.FromRgb(0xF2, 0x8C, 0x5A), Color.FromRgb(0xE4, 0x57, 0x6B));
-    internal sealed record Song(string Title, string Artist, bool Playing, BitmapSource? Cover, string Source, TimeSpan At = default, TimeSpan Length = default, DateTimeOffset Read = default, bool Seeks = false, bool IsMusic = false)
+    internal sealed record Song(string Title, string Artist, bool Playing, BitmapSource? Cover, string Source, TimeSpan At = default, TimeSpan Length = default, DateTimeOffset Read = default, bool Seeks = false, bool IsMusic = false, BitmapSource? Large = null)
     {
         // Les lecteurs ne donnent leur position que de temps en temps : entre deux, on compte nous-mêmes.
         internal TimeSpan Position
@@ -27,7 +27,7 @@ internal static class Music
         internal readonly GlobalSystemMediaTransportControlsSession Session;
         internal readonly string Source;
         internal GlobalSystemMediaTransportControlsSessionMediaProperties? Sheet;
-        internal BitmapSource? Cover;
+        internal BitmapSource? Cover, Large;
         internal volatile bool Changed = true;
         internal long ReadAt;
         internal bool Again;
@@ -92,12 +92,12 @@ internal static class Music
             return new Song(player.Sheet.Title, player.Sheet.Artist ?? "", playing, player.Cover, player.Source,
                 time.Position - time.StartTime, time.EndTime - time.StartTime, time.LastUpdatedTime.Year > 2000 ? time.LastUpdatedTime : DateTimeOffset.Now, state.Controls.IsPlaybackPositionEnabled,
                 // Un navigateur dit « musique » même pour une vidéo, mais seule une vraie chanson a un album.
-                state.PlaybackType == global::Windows.Media.MediaPlaybackType.Music && !string.IsNullOrWhiteSpace(player.Sheet.AlbumTitle) && !string.IsNullOrWhiteSpace(player.Sheet.Artist));
+                state.PlaybackType == global::Windows.Media.MediaPlaybackType.Music && !string.IsNullOrWhiteSpace(player.Sheet.AlbumTitle) && !string.IsNullOrWhiteSpace(player.Sheet.Artist), player.Large);
         }
         catch { moved = true; return null; }
         finally { turn.Release(); }
 
-        static async Task Dress(Player player) { try { player.Cover = player.Sheet is { } sheet ? await CoverAsync(sheet, 128) : null; } catch { player.Cover = null; } }
+        static async Task Dress(Player player) { try { (player.Cover, player.Large) = player.Sheet is { } sheet ? await CoverAsync(sheet) : (null, null); } catch { (player.Cover, player.Large) = (null, null); } }
     }
 
     private static Player? Find(string? source) => players.Find(p => p.Source == (source ?? current)) ?? (source is null ? players.FirstOrDefault() : null);
@@ -113,13 +113,19 @@ internal static class Music
         try { if (Find(source) is { } player) await what(player.Session); } catch { }
     }
 
-    private static async Task<BitmapSource?> CoverAsync(GlobalSystemMediaTransportControlsSessionMediaProperties song, int width)
+    // Une petite pour la barre, une grande pour le plein écran.
+    private static async Task<(BitmapSource?, BitmapSource?)> CoverAsync(GlobalSystemMediaTransportControlsSessionMediaProperties song)
     {
-        if (song.Thumbnail is null) return null;
+        if (song.Thumbnail is null) return (null, null);
         using var stream = await song.Thumbnail.OpenReadAsync();
         using var source = stream.AsStreamForRead();
         var memory = new MemoryStream();
         await source.CopyToAsync(memory);
+        return (Decode(memory, 128), Decode(memory, 320));
+    }
+
+    private static BitmapImage Decode(MemoryStream memory, int width)
+    {
         memory.Position = 0;
         var image = new BitmapImage();
         image.BeginInit();

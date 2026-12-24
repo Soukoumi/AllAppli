@@ -19,29 +19,39 @@ internal sealed class Player : StackPanel
     private Music.Song? song;
 
     // pressed : pour relire tout de suite après un clic.
-    internal Player(Brush ink, Action? pressed = null)
+    // big : pour le plein écran, qui montre la pochette à part.
+    internal Player(Brush ink, Action? pressed = null, bool big = false)
     {
         (this.ink, this.pressed) = (ink, pressed);
         var c = ((SolidColorBrush)ink).Color;
         hover = Panel2.Solid(0x2A, c.R, c.G, c.B);
         var dim = Panel2.Solid(0xB4, c.R, c.G, c.B);
-        (title, artist, at, length) = (Say(14, ink), Say(12.5, dim), Say(11.5, dim), Say(11.5, dim));
+        (title, artist, at, length) = big ? (Say(29, ink), Say(17, dim), Say(13, dim), Say(13, dim)) : (Say(14, ink), Say(12.5, dim), Say(11.5, dim), Say(11.5, dim));
         title.FontWeight = FontWeights.SemiBold;
-        (play, note) = (Glyph("\uE768", 18), Glyph("\uE8D6", 20));
+        (play, note) = (Glyph("\uE768", big ? 24 : 18), Glyph("\uE8D6", 20));
         cover.Clip = new RectangleGeometry(new Rect(0, 0, 52, 52), 7, 7);
         var art = new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(7), Background = hover, Margin = new Thickness(0, 0, 12, 0), Child = new Grid { Children = { note, cover } } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
-        buttons.Children.Add(Key(Glyph("\uE892", 15), "Précédent", () => Music.Previous(song?.Source)));
+        buttons.Children.Add(Key(Glyph("\uE892", big ? 20 : 15), "Précédent", () => Music.Previous(song?.Source)));
         buttons.Children.Add(Key(play, "Lecture ou pause", () => Music.Toggle(song?.Source)));
-        buttons.Children.Add(Key(Glyph("\uE893", 15), "Suivant", () => Music.Next(song?.Source)));
+        buttons.Children.Add(Key(Glyph("\uE893", big ? 20 : 15), "Suivant", () => Music.Next(song?.Source)));
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, artist } };
-        Children.Add(Dock((art, System.Windows.Controls.Dock.Left), (buttons, System.Windows.Controls.Dock.Right), (words, System.Windows.Controls.Dock.Left)));
+        if (!big) Children.Add(Dock((art, System.Windows.Controls.Dock.Left), (buttons, System.Windows.Controls.Dock.Right), (words, System.Windows.Controls.Dock.Left)));
         line = new Slide(v => at.Text = Clock(v * (song?.Length ?? default))) { Height = 24, Color = ink };
         line.Released = async v => { if (song is not { } s) return; await Music.Seek(s.Source, v * s.Length); await Later(); };
-        (at.Width, length.Width, length.TextAlignment) = (38, 38, TextAlignment.Right);
+        (at.Width, length.Width, length.TextAlignment) = (big ? 52 : 38, big ? 52 : 38, TextAlignment.Right);
         time = Dock((at, System.Windows.Controls.Dock.Left), (length, System.Windows.Controls.Dock.Right), (line, System.Windows.Controls.Dock.Left));
         time.Margin = new Thickness(0, 8, 0, 0);
+        if (big)
+        {
+            // Un long titre passe sur deux lignes plutôt que d'être coupé.
+            (title.TextWrapping, title.MaxHeight) = (TextWrapping.Wrap, 80);
+            foreach (Border key in buttons.Children) (key.Width, key.Height) = (50, 50);
+            (time.Margin, buttons.Margin) = (new Thickness(0, 18, 0, 6), new Thickness(-12, 0, 0, 0));
+            Children.Add(words);
+        }
         Children.Add(time);
+        if (big) Children.Add(buttons);
     }
 
     internal bool Timed => song is { } s && s.Length > TimeSpan.Zero;

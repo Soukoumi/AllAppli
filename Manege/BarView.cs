@@ -55,14 +55,16 @@ internal sealed class BarView : FrameworkElement
     private static readonly Brush Back = Frozen(Color.FromRgb(0x20, 0x1C, 0x1F)), Soft = Frozen(Color.FromArgb(0x24, 255, 255, 255)),
         Sunk = Frozen(Color.FromArgb(0x3C, 0, 0, 0)), Touch = Frozen(Color.FromArgb(1, 0, 0, 0)), Snow = Frozen(Colors.White), TopLine = Frozen(Color.FromArgb(0x30, 255, 255, 255));
     // L'encre : claire d'habitude, foncée sur une barre claire.
+    internal static Brush Ink => White;
+    internal static Brush Shade => Dim;
     private static Brush White = Snow, Dim = Frozen(Color.FromArgb(0xC0, 255, 255, 255)), Faint = Frozen(Color.FromArgb(0x50, 255, 255, 255));
-    private static Brush Tile = Soft;
+    internal static Brush Tile { get; private set; } = Soft;
     private Brush? plain, ring;
-    private static readonly Brush Alert = Solid("#E0301E");
+    internal static readonly Brush Alert = Solid("#E0301E");
     private static readonly Typeface Bold = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
     private static Brush Solid(string tone) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(tone)); b.Freeze(); return b; }
     private static readonly Pen DropLine = FrozenPen(Colors.White, 1.5);
-    private static readonly Typeface Face = new(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    internal static readonly Typeface Face = new(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly Typeface Glyphs = new(Panel2.Glyphs, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
     internal BarView(App owner, List<AppEntry> apps, Config config, Sound sound)
@@ -100,6 +102,14 @@ internal sealed class BarView : FrameworkElement
         image.CopyPixels(new Int32Rect(image.PixelWidth / 2, image.PixelHeight - 3, 1, 1), pixel, 4, 0);
         return Color.FromRgb(pixel[2], pixel[1], pixel[0]);
     }
+
+    // La même matière que la barre, pour tout l'écran.
+    internal Brush Cloth => plain ?? Matter.At(new Rect(0, 0, 1, 1));
+    internal Lyrics.Line[]? Words => lyrics;
+
+    // Vrai quand le rideau est en haut : le fond, la vague et la musique, c'est lui qui les montre.
+    private bool clear;
+    internal bool Clear { get => clear; set { if (value != clear) { clear = value; Wake(); } } }
 
     internal void Recolor()
     {
@@ -313,7 +323,7 @@ internal sealed class BarView : FrameworkElement
             app.Shift *= Math.Pow(0.78, f);
             if (Math.Abs(app.Shift) < 0.4) app.Shift = 0;
         }
-        if (carried is null && press is { Zone: Zone.Apps, Item: >= 0, Moved: < 5 } held && held.Item < apps.Count && Environment.TickCount64 - pressedAt > HoldTime) Take(apps[held.Item]);
+        if (carried is null && press is { Zone: Zone.Apps, Item: >= 0, Moved: < 5 } held && held.Item < apps.Count && Environment.TickCount64 - pressedAt > (edged ? HoldTime * 2 : HoldTime)) Take(apps[held.Item]);
         if (carried is not null && mouse is { } hand && apps.Count * Step > TrackWide)
         {
             // Au bord d'une barre pleine, elle tourne pour montrer la suite.
@@ -338,16 +348,22 @@ internal sealed class BarView : FrameworkElement
         if (ActualWidth < 400) return;
         Place();
         // Une couche invisible jusqu'en bas de l'écran : c'est elle qui fait revenir la barre quand la souris touche le bord.
-        dc.DrawRectangle(Touch, null, Away ? new Rect(0, ActualHeight - 2, ActualWidth, 2) : new Rect(0, ActualHeight - Low, ActualWidth, Low));
+        // Elle dépasse un peu en haut, pour attraper le bord.
+        dc.DrawRectangle(Touch, null, Away ? new Rect(0, ActualHeight - 2, ActualWidth, 2) : new Rect(0, ActualHeight - Low - EdgeOver, ActualWidth, Low + EdgeOver));
         if (Away && Singing) DrawEdge(dc);
         if (hidden >= 1) return;
         var bar = Bar;
         // Collée en bas, d'un bord à l'autre : elle recouvre exactement la barre de Windows.
         var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        if (plain is null) strip ??= Matter.Strip((int)Math.Ceiling(bar.Width * dpi), (int)Math.Ceiling(High * dpi), High / SystemParameters.PrimaryScreenHeight);
-        if (plain is not null) dc.DrawRectangle(plain, null, bar);
-        else dc.DrawImage(strip, bar);
-        DrawSound(dc, bar);
+        if (plain is null && !clear) strip ??= Matter.Strip((int)Math.Ceiling(bar.Width * dpi), (int)Math.Ceiling(High * dpi), High / SystemParameters.PrimaryScreenHeight);
+        if (!clear)
+        {
+            if (plain is not null) dc.DrawRectangle(plain, null, bar);
+            else dc.DrawImage(strip, bar);
+            DrawSound(dc, bar);
+            dc.DrawRectangle(TopLine, null, new Rect(bar.Left, bar.Top, bar.Width, 1));
+            if (grip) dc.DrawRectangle(White, null, new Rect(bar.Left, bar.Top, bar.Width, 2));
+        }
 
         if (over != Zone.None && over is not (Zone.Apps or Zone.Music) && mouse is not null)
         {
@@ -355,7 +371,7 @@ internal sealed class BarView : FrameworkElement
             dc.DrawRoundedRectangle(Tile, null, new Rect(left, bar.Top + 4, wide, High - 8), 8, 8);
         }
         DrawStart(dc, bar);
-        DrawSong(dc, bar);
+        if (!clear) DrawSong(dc, bar);
         DrawRight(dc, bar);
         DrawApps(dc, bar);
     }
@@ -374,7 +390,7 @@ internal sealed class BarView : FrameworkElement
         dc.Pop();
     }
 
-    private void DrawSound(DrawingContext dc, Rect bar)
+    internal void DrawSound(DrawingContext dc, Rect bar)
     {
         if (!Array.TrueForAll(late, h => h == 0))
         {
@@ -385,7 +401,6 @@ internal sealed class BarView : FrameworkElement
             dc.DrawGeometry(null, crest, Wave(heights, bar, 1, false));
             dc.Pop();
         }
-        dc.DrawRectangle(TopLine, null, new Rect(bar.Left, bar.Top, bar.Width, 1));
     }
 
     private static StreamGeometry Wave(float[] from, Rect bar, double gain, bool closed)
@@ -645,7 +660,7 @@ internal sealed class BarView : FrameworkElement
         dc.DrawEllipse(Alert, null, at, 5, 5);
     }
 
-    private static Rect Fit(System.Windows.Media.Imaging.BitmapSource icon, Rect spot)
+    internal static Rect Fit(System.Windows.Media.Imaging.BitmapSource icon, Rect spot)
     {
         var scale = Math.Min(spot.Width / icon.PixelWidth, spot.Height / icon.PixelHeight);
         var (w, h) = (icon.PixelWidth * scale, icon.PixelHeight * scale);
@@ -660,13 +675,27 @@ internal sealed class BarView : FrameworkElement
         return words[(text, size, brush, face is null)] = new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face ?? Face, size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
     }
 
+    // ——— Le bord du haut, qu'on tire pour monter la barre en plein écran ———
+
+    private const double EdgeOver = 3, EdgeIn = 7;
+    // grip : la souris est sur le bord. edged : on y a appuyé. pulling : on tire.
+    private bool grip, edged, pulling;
+
+    private bool OnEdge(double y) => !Away && !owner.Raised && y < Bar.Top + EdgeIn;
+
+    private void LetGo() { if (!pulling) return; pulling = false; owner.Curtain?.Release(); }
+
     // ——— La souris ———
 
     private void Aim(Point p)
     {
         mouse = p.X;
         over = ZoneAt(p.X);
-        ToolTip = over switch
+        // Le rideau a déjà la musique en grand.
+        if (clear && over == Zone.Music) over = Zone.None;
+        grip = press is null && OnEdge(p.Y);
+        if (carried is null) Cursor = grip ? Cursors.SizeNS : null;
+        ToolTip = grip ? "Tire vers le haut pour le plein écran" : over switch
         {
             Zone.Start => "Démarrer",
             Zone.Games => "Tes jeux",
@@ -685,8 +714,16 @@ internal sealed class BarView : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var p = e.GetPosition(this);
+        if (pulling) { owner.Curtain?.Drag(); return; }
         if (press is { } now && e.LeftButton == MouseButtonState.Pressed)
         {
+            if (edged && carried is null && now.Start.Y - p.Y is > 5 and var rise && rise >= Math.Abs(p.X - now.Start.X))
+            {
+                (press, mouse, over, grip, speed, pulling) = (null, null, Zone.None, false, 0, true);
+                owner.Raise().Take();
+                Wake();
+                return;
+            }
             var dx = p.X - now.LastX;
             var time = Stopwatch.GetTimestamp();
             var moved = now.Moved + Math.Abs(dx);
@@ -704,8 +741,8 @@ internal sealed class BarView : FrameworkElement
 
     protected override void OnMouseLeave(MouseEventArgs e)
     {
-        if (press is not null) return;
-        mouse = null;
+        if (press is not null || pulling) return;
+        (mouse, grip) = (null, false);
         over = Zone.None;
         owner.Preview.Hover(null);
         Wake();
@@ -716,6 +753,7 @@ internal sealed class BarView : FrameworkElement
         var p = e.GetPosition(this);
         var zone = ZoneAt(p.X);
         press = (zone, zone == Zone.Apps ? AppAt(p.X) : zone == Zone.Music ? MusicAt(p.X) : -1, p, p.X, Stopwatch.GetTimestamp(), 0);
+        edged = OnEdge(p.Y);
         (speed, pull) = (0, 0);
         pressedAt = Environment.TickCount64;
         CaptureMouse();
@@ -724,6 +762,7 @@ internal sealed class BarView : FrameworkElement
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
+        if (pulling) { LetGo(); ReleaseMouseCapture(); return; }
         if (press is not { } now) return;
         press = null;
         var p = e.GetPosition(this);
@@ -740,13 +779,15 @@ internal sealed class BarView : FrameworkElement
         else if (ZoneAt(p.X) == now.Zone)
         {
             speed = 0;
-            Click(now.Zone, now.Item);
+            // Un clic sur le bord, là où il n'y a rien d'autre, la monte aussi.
+            if (edged && now.Zone == Zone.Apps && now.Item < 0) owner.Raise().Settle(true);
+            else if (!clear || now.Zone != Zone.Music) Click(now.Zone, now.Item);
         }
         if (!IsMouseOver) { mouse = null; over = Zone.None; owner.Preview.Hover(null); }
         Wake();
     }
 
-    protected override void OnLostMouseCapture(MouseEventArgs e) { press = null; if (carried is { } app) Drop(app.X); Wake(); }
+    protected override void OnLostMouseCapture(MouseEventArgs e) { LetGo(); press = null; if (carried is { } app) Drop(app.X); Wake(); }
 
     private void Click(Zone zone, int item)
     {
@@ -755,7 +796,7 @@ internal sealed class BarView : FrameworkElement
             case Zone.Start or Zone.Quick or Zone.Clock or Zone.Tray: owner.Toggle(zone); break;
             case Zone.Games: Voisine.Jaquette.Open(); break;
             case Zone.Bin: Voisine.Benne.Open(); break;
-            case Zone.Desk: WindowsBar.WindowsKey(WindowsBar.D); break;
+            case Zone.Desk: owner.Curtain?.Settle(false); WindowsBar.WindowsKey(WindowsBar.D); break;
             case Zone.Music when item >= 0: owner.Play(item, song); break;
             case Zone.Apps when item >= 0 && item < apps.Count: owner.Activate(apps[item]); break;
         }

@@ -70,9 +70,9 @@ internal static class Status
         }
     }
 
-    internal static async Task<Radio?> RadioAsync(RadioKind kind)
+    internal static async Task<IReadOnlyList<Radio>> RadiosAsync()
     {
-        try { return (await Radio.GetRadiosAsync()).FirstOrDefault(r => r.Kind == kind); } catch { return null; }
+        try { return await Radio.GetRadiosAsync(); } catch { return []; }
     }
 
     internal static async Task SwitchAsync(Radio radio)

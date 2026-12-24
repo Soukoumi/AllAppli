@@ -20,7 +20,7 @@ internal abstract class Panel2 : Window
     protected const double Gap = 8;
     internal static readonly FontFamily Glyphs = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     internal static readonly FontFamily Letters = new("Segoe UI Variable Text, Segoe UI");
-    protected static readonly Brush Dim = Solid(0xB4, 255, 255, 255), Field = Solid(0x1A, 255, 255, 255), Hover = Solid(0x24, 255, 255, 255), Edge = Solid(0x26, 255, 255, 255);
+    protected static readonly Brush Dim = Solid(0xB4, 255, 255, 255), Field = Solid(0x1A, 255, 255, 255), Hover = Solid(0x24, 255, 255, 255), Edge = Solid(0x26, 255, 255, 255), Alert = Solid(255, 0xE0, 0x30, 0x1E), Night = Solid(255, 0x1C, 0x17, 0x1A);
     protected readonly App Owner2;
     private readonly Border shell;
     private readonly double side;
@@ -117,7 +117,8 @@ internal sealed class Slide : FrameworkElement
 {
     private readonly Action<double> moved;
     private double at;
-    internal Brush Color { get; set; } = Brushes.White;
+    internal Brush Color { get; init; } = Brushes.White;
+    internal Action<double>? Released { get; set; }
     internal double At { get => at; set { if (!IsMouseCaptured) { at = Math.Clamp(value, 0, 1); InvalidateVisual(); } } }
     internal Slide(Action<double> moved) { this.moved = moved; Height = 34; Cursor = Cursors.Hand; }
 
@@ -125,16 +126,18 @@ internal sealed class Slide : FrameworkElement
     {
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
         var y = ActualHeight / 2;
-        dc.DrawRoundedRectangle(Panel2.Solid(0x2E, 255, 255, 255), null, new Rect(0, y - 4, ActualWidth, 8), 4, 4);
-        if (at > 0) dc.DrawRoundedRectangle(Color, null, new Rect(0, y - 4, Math.Max(8, ActualWidth * at), 8), 4, 4);
-        dc.DrawEllipse(Brushes.White, null, new Point(Math.Clamp(ActualWidth * at, 8, Math.Max(8, ActualWidth - 8)), y), 8, 8);
+        dc.PushOpacity(0.25);
+        dc.DrawRoundedRectangle(Color, null, new Rect(0, y - 2, ActualWidth, 4), 2, 2);
+        dc.Pop();
+        if (at > 0) dc.DrawRoundedRectangle(Color, null, new Rect(0, y - 2, ActualWidth * at, 4), 2, 2);
+        if (IsEnabled) dc.DrawEllipse(Color, null, new Point(Math.Clamp(ActualWidth * at, 7, Math.Max(7, ActualWidth - 7)), y), 7, 7);
     }
 
     private void To(double x) { at = Math.Clamp(x / Math.Max(1, ActualWidth), 0, 1); InvalidateVisual(); moved(at); }
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { CaptureMouse(); To(e.GetPosition(this).X); }
     protected override void OnMouseMove(MouseEventArgs e) { if (IsMouseCaptured) To(e.GetPosition(this).X); }
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) => ReleaseMouseCapture();
-    protected override void OnMouseWheel(MouseWheelEventArgs e) { e.Handled = true; To((at + e.Delta / 120.0 * 0.02) * ActualWidth); }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { if (!IsMouseCaptured) return; ReleaseMouseCapture(); Released?.Invoke(at); }
+    protected override void OnMouseWheel(MouseWheelEventArgs e) { if (Released is not null) return; e.Handled = true; To((at + e.Delta / 120.0 * 0.02) * ActualWidth); }
 }
 
 // ——— Démarrer : toutes les applis, une recherche, et de quoi éteindre. ———
@@ -279,21 +282,36 @@ internal sealed class StartPanel : Panel2
     [DllImport("powrprof.dll")] private static extern bool SetSuspendState(bool hibernate, bool force, bool noWake);
 }
 
-// ——— Réglages rapides : la musique, le volume, la lumière, le Wi-Fi et le Bluetooth. ———
+// ——— Réglages rapides : le Wi-Fi, le Bluetooth, le son, la lumière et la musique, sans passer par Windows. ———
 internal sealed class QuickPanel : Panel2
 {
-    private readonly Image cover = new() { Stretch = Stretch.UniformToFill };
-    private readonly TextBlock song = Say("", 15, true), artist = Say("", 13, color: Dim), play = Glyph("\uE768", 18), speaker = Glyph("\uE995", 18), loud = Say("", 13, color: Dim), light = Say("", 13, color: Dim);
+    private readonly Border stage = new();
+    private readonly StackPanel home = new();
+    private readonly Player player;
     private readonly Border music;
+    private readonly TextBlock speaker = Glyph("\uE995", 18), loud = Say("", 13, color: Dim), light = Say("", 13, color: Dim), battery = Say("", 13, color: Dim);
     private readonly Slide volume, bright;
     private readonly DockPanel brightRow;
-    private readonly (Border Tile, TextBlock Name, TextBlock State) wifi, blue;
-    private readonly TextBlock battery = Say("", 13, color: Dim);
+    private readonly Tile2 wifi, blue, plane;
     private Radio? wifiRadio, blueRadio;
+    private List<RadioKind> grounded = [];
     private readonly StackPanel mixer = new();
     private readonly ScrollViewer mixerScroll;
     private readonly System.Windows.Threading.DispatcherTimer watch = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Dictionary<string, MixRow> rows = new(StringComparer.OrdinalIgnoreCase);
+    // Change à chaque page ouverte : une recherche trop lente n'écrit pas sur la suivante.
+    private int page;
+
+    // Une tuile qu'on allume : blanche quand c'est allumé. State est vide sur les petites.
+    private sealed record Tile2(Border Box, TextBlock Icon, TextBlock Name, TextBlock? State, TextBlock? Arrow)
+    {
+        internal void Light(bool on)
+        {
+            Box.Background = on ? Brushes.White : Field;
+            foreach (var t in new[] { Icon, Name, Arrow }) if (t is not null) t.Foreground = on ? Night : Brushes.White;
+            if (State is not null) State.Foreground = on ? Solid(0xB4, 0x1C, 0x17, 0x1A) : Dim;
+        }
+    }
 
     // Une appli dans la liste des sons.
     private sealed class MixRow
@@ -306,74 +324,224 @@ internal sealed class QuickPanel : Panel2
         internal required DockPanel Line;
     }
 
-    internal QuickPanel(App owner) : base(owner, 372, 1)
+    internal QuickPanel(App owner) : base(owner, 380, 1)
     {
-        var art = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(8), Background = Field, Margin = new Thickness(0, 0, 14, 0), Child = cover };
-        cover.Clip = new RectangleGeometry(new Rect(0, 0, 64, 64), 8, 8);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-10, 2, 0, 0) };
-        buttons.Children.Add(Key2(Glyph("\uE892"), () => Press(Music.Previous), "Morceau d'avant"));
-        buttons.Children.Add(Key2(play, () => Press(Music.Toggle), "Lecture ou pause"));
-        buttons.Children.Add(Key2(Glyph("\uE893"), () => Press(Music.Next), "Morceau suivant"));
-        var words = new StackPanel();
-        words.Children.Add(song);
-        words.Children.Add(artist);
-        words.Children.Add(buttons);
-        music = new Border { Child = Row((art, Dock.Left), (words, Dock.Left)), Margin = new Thickness(0, 0, 0, 10), Visibility = Visibility.Collapsed };
+        player = new Player(Brushes.White, ShowMusic);
+        music = new Border { Child = player, BorderBrush = Edge, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 0, 0, 12), Margin = new Thickness(0, 0, 0, 14), Visibility = Visibility.Collapsed };
+
+        wifi = Wide("\uE701", "Wi-Fi", () => Switch(wifiRadio), "Voir les réseaux", WifiPage);
+        blue = Wide("\uE702", "Bluetooth", () => Switch(blueRadio), "Voir les appareils", BluePage);
+        var pair = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-4, -4, -4, 0) };
+        pair.Children.Add(wifi.Box);
+        pair.Children.Add(blue.Box);
+        plane = Small("\uE709", "Mode avion", Fly);
+        var trio = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(-4, 0, -4, 10) };
+        trio.Children.Add(plane.Box);
+        trio.Children.Add(Small("\uE722", "Capture", () => { Leave(); Windows32.Launch("ms-screenclip:"); }).Box);
+        trio.Children.Add(Small("\uEBC6", "Projeter", () => { Leave(); WindowsBar.WindowsKey(WindowsBar.P); }).Box);
 
         volume = new Slide(v => { Status.SetVolume(v); ShowVolume(v, false); Owner2.View.Wake(); });
         bright = new Slide(v => { Status.SetBrightness((int)Math.Round(v * 100)); light.Text = $"{Math.Round(v * 100)} %"; });
-        var sun = Glyph("\uE706", 18);
         foreach (var t in new[] { loud, light }) { t.Width = 46; t.TextAlignment = TextAlignment.Right; }
         var mute = Key2(speaker, () => { if (Status.Volume is { } v) { Status.SetMute(!v.Mute); ShowVolume(v.Level, !v.Mute); Owner2.View.Wake(); } }, "Couper le son");
-        foreach (var b in new[] { mute }) { b.Width = 40; b.Margin = new Thickness(-10, 0, 8, 0); }
-        sun.Width = 20; sun.Margin = new Thickness(0, 0, 18, 0);
-        sun.TextAlignment = TextAlignment.Center;
-        brightRow = Row((sun, Dock.Left), (light, Dock.Right), (bright, Dock.Left));
-        brightRow.Margin = new Thickness(0, 10, 0, 0);
+        (mute.Width, mute.Margin) = (40, new Thickness(-10, 0, 8, 0));
+        var sun = Glyph("\uE706", 18);
+        (sun.Width, sun.Margin, sun.TextAlignment) = (20, new Thickness(0, 0, 18, 0), TextAlignment.Center);
+        var where = Key2(Glyph("\uE76C", 11), SoundPage, "Choisir la sortie du son");
+        (where.Margin, where.Padding) = (new Thickness(4, 0, -8, 0), new Thickness(8, 9, 8, 9));
+        brightRow = Row((sun, Dock.Left), (new Border { Width = 23 }, Dock.Right), (light, Dock.Right), (bright, Dock.Left));
 
-        mixerScroll = new ScrollViewer { Content = mixer, MaxHeight = 190, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(0, 6, 0, 0) };
+        mixerScroll = new ScrollViewer { Content = mixer, MaxHeight = 150, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(0, 4, 0, 4) };
         watch.Tick += (_, _) =>
         {
             if (!Open) { watch.Stop(); return; }
             if (Status.Volume is { } v) { volume.At = v.Level; if (!volume.IsMouseCaptured) ShowVolume(v.Level, v.Mute); }
             ShowMixer();
+            ShowMusic();
         };
-
-        wifi = Tile("\uE701", "Wi-Fi", () => Switch(wifiRadio), "ms-settings:network-wifi");
-        blue = Tile("\uE702", "Bluetooth", () => Switch(blueRadio), "ms-settings:bluetooth");
-        var tiles = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-4, 14, -4, 0) };
-        tiles.Children.Add(wifi.Tile);
-        tiles.Children.Add(blue.Tile);
 
         var more = Key2(Glyph("\uE713"), () => { Leave(); Windows32.Launch("ms-settings:"); }, "Paramètres");
         more.Margin = new Thickness(0, 0, -10, -8);
         var foot = Row((more, Dock.Right), (battery, Dock.Left));
-        foot.Margin = new Thickness(0, 10, 0, 0);
-        var all = new StackPanel();
-        foreach (var part in new UIElement[] { music, Row((mute, Dock.Left), (loud, Dock.Right), (volume, Dock.Left)), mixerScroll, brightRow, tiles, foot }) all.Children.Add(part);
-        Fill(all);
+        foot.Margin = new Thickness(0, 8, 0, 0);
+        foreach (var part in new UIElement[] { music, pair, trio, Row((mute, Dock.Left), (where, Dock.Right), (loud, Dock.Right), (volume, Dock.Left)), brightRow, mixerScroll, foot }) home.Children.Add(part);
+        stage.Child = home;
+        Fill(stage);
     }
 
-    private (Border, TextBlock, TextBlock) Tile(string glyph, string name, Action click, string settings)
+    private static Border Box(UIElement content, Action click, Thickness padding)
     {
-        var icon = Glyph(glyph, 18);
-        icon.Margin = new Thickness(2, 0, 12, 0);
-        var (title, state) = (Say(name, 14, true), Say("", 12, color: Dim));
-        var words = new StackPanel();
-        words.Children.Add(title);
-        words.Children.Add(state);
-        var tile = new Border { Child = Row((icon, Dock.Left), (words, Dock.Left)), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 11, 10, 11), Margin = new Thickness(4), Cursor = Cursors.Hand, ToolTip = "Clic droit : choisir " + (name == "Wi-Fi" ? "un réseau" : "un appareil") };
-        tile.MouseLeftButtonUp += (_, _) => click();
-        tile.MouseRightButtonUp += (_, _) => { Leave(); Windows32.Launch(settings); };
-        return (tile, title, state);
+        var box = new Border { Child = content, Background = Field, CornerRadius = new CornerRadius(8), Padding = padding, Margin = new Thickness(4), Cursor = Cursors.Hand };
+        box.MouseLeftButtonUp += (_, _) => click();
+        return box;
     }
 
-    private async void Press(Func<Task> what) { await what(); await Task.Delay(350); ShowMusic(); }
+    // Le corps de la tuile allume et éteint ; la flèche ouvre la liste.
+    private static Tile2 Wide(string glyph, string name, Action click, string tip, Action list)
+    {
+        var (icon, title, state, arrow) = (Glyph(glyph, 18), Say(name, 14, true), Say("", 12, color: Dim), Glyph("\uE76C", 11));
+        icon.Margin = new Thickness(0, 0, 10, 0);
+        var words = new StackPanel { Children = { title, state } };
+        var open = Key2(arrow, list, tip);
+        (open.Padding, open.Margin) = (new Thickness(9, 0, 9, 0), new Thickness(2, 0, 0, 0));
+        return new Tile2(Box(Row((icon, Dock.Left), (open, Dock.Right), (words, Dock.Left)), click, new Thickness(12, 10, 4, 10)), icon, title, state, arrow);
+    }
+
+    private static Tile2 Small(string glyph, string name, Action click)
+    {
+        var (icon, title) = (Glyph(glyph, 17), Say(name, 12));
+        (title.HorizontalAlignment, title.Margin) = (HorizontalAlignment.Center, new Thickness(0, 5, 0, 0));
+        return new Tile2(Box(new StackPanel { Children = { icon, title } }, click, new Thickness(4, 10, 4, 8)), icon, title, null, null);
+    }
+
+    // ——— Les listes, dans le même panneau ———
+
+    private StackPanel NewPage(string title, string? settings)
+    {
+        (page, typing) = (page + 1, false);
+        var list = new StackPanel();
+        var back = Key2(Glyph("\uE72B", 14), Home, "Retour");
+        back.Margin = new Thickness(-8, 0, 6, 0);
+        var head = settings is null ? Row((back, Dock.Left), (Say(title, 15, true), Dock.Left))
+            : Row((back, Dock.Left), (Key2(Glyph("\uE713", 15), () => { Leave(); Windows32.Launch(settings); }, "Plus de réglages"), Dock.Right), (Say(title, 15, true), Dock.Left));
+        head.Margin = new Thickness(0, -6, -8, 6);
+        var scroll = new ScrollViewer { Content = list, MaxHeight = 380, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false, Margin = new Thickness(-8, 0, -8, 0) };
+        scroll.PreviewMouseWheel += (_, e) => { e.Handled = true; scroll.ScrollToVerticalOffset(scroll.VerticalOffset - e.Delta * 0.7); };
+        stage.Child = new StackPanel { Children = { head, scroll } };
+        return list;
+    }
+
+    private void Home() { (page, typing) = (page + 1, false); stage.Child = home; ShowRadios(); }
+
+    private static TextBlock Hint(string text) => new() { Text = text, Foreground = Dim, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 6, 10, 8) };
+
+    private static Border Line(string glyph, string name, string? note, Action click)
+    {
+        var icon = Glyph(glyph, 17);
+        (icon.Width, icon.Margin, icon.TextAlignment) = (20, new Thickness(0, 0, 12, 0), TextAlignment.Center);
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { Say(name) } };
+        if (note is not null) words.Children.Add(Say(note, 12, color: Dim));
+        return Key2(Row((icon, Dock.Left), (words, Dock.Left)), click);
+    }
+
+    internal static string Waves(int bars) => bars >= 4 ? "\uE701" : bars == 3 ? "\uE874" : bars == 2 ? "\uE873" : "\uE872";
+
+    private async void WifiPage()
+    {
+        var list = NewPage("Wi-Fi", "ms-settings:network-wifi");
+        var mine = page;
+        list.Children.Add(Hint("Je cherche les réseaux…"));
+        // Ceux que Windows connaît déjà tout de suite, puis une vraie recherche.
+        foreach (var scan in new[] { false, true })
+        {
+            var spots = await Wifi.ListAsync(scan);
+            // Quelqu'un tape un mot de passe : on ne lui enlève pas la ligne sous les doigts.
+            if (mine != page || typing) return;
+            if (spots is null || spots.Count == 0 && scan)
+            {
+                list.Children.Clear();
+                list.Children.Add(Hint(wifiRadio?.State != RadioState.On ? "Le Wi-Fi est coupé." : spots is null ? "Windows ne me laisse pas voir les réseaux." : "Aucun réseau autour."));
+                if (wifiRadio?.State == RadioState.On) list.Children.Add(Line("\uE701", "Ouvrir la liste de Windows", null, () => { Leave(); Windows32.Launch("ms-availablenetworks:"); }));
+                return;
+            }
+            if (spots.Count == 0) continue;
+            list.Children.Clear();
+            foreach (var spot in spots) list.Children.Add(SpotLine(spot));
+            if (!scan) list.Children.Add(Hint("Je cherche les autres…"));
+        }
+    }
+
+    private bool typing;
+
+    private StackPanel SpotLine(Wifi.Spot spot)
+    {
+        var whole = new StackPanel();
+        var state = spot.Here ? "Connecté" : spot.Known ? "Déjà utilisé" : spot.Locked ? "Mot de passe" : "Ouvert à tous";
+        TextBlock note = null!;
+        var row = Line(Waves(spot.Bars), spot.Name, state, () =>
+        {
+            if (whole.Children.Count > 1) { whole.Children.RemoveRange(1, 1); typing = false; return; }
+            if (spot.Here) { whole.Children.Add(Button("Se déconnecter", () => { Wifi.Leave(); WifiLater(); })); return; }
+            if (spot.Locked && !spot.Known && !Wifi.Simple(spot)) { Leave(); Windows32.Launch("ms-availablenetworks:"); return; }
+            if (spot.Known || !spot.Locked) { whole.Children.Add(Button("Se connecter", () => Join(null))); return; }
+            typing = true;
+            var box = new PasswordBox { Background = Brushes.Transparent, Foreground = Brushes.White, CaretBrush = Brushes.White, BorderThickness = default, VerticalContentAlignment = VerticalAlignment.Center, FontSize = 14 };
+            box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Go(); };
+            var ok = Button("OK", Go);
+            ok.Margin = new Thickness(8, 0, 0, 0);
+            var line = Row((ok, Dock.Right), (new Border { Background = Field, CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 0, 10, 0), Height = 36, Child = box }, Dock.Left));
+            line.Margin = new Thickness(42, 2, 10, 8);
+            whole.Children.Add(line);
+            Dispatcher.BeginInvoke(() => Keyboard.Focus(box), System.Windows.Threading.DispatcherPriority.Input);
+            void Go() { if (box.Password.Length >= 8) Join(box.Password); else note.Text = "Au moins 8 caractères"; }
+        });
+        note = (TextBlock)((StackPanel)((DockPanel)row.Child).Children[1]).Children[1];
+        whole.Children.Add(row);
+        return whole;
+
+        async void Join(string? password)
+        {
+            typing = false;
+            if (whole.Children.Count > 1) whole.Children.RemoveRange(1, 1);
+            note.Text = "Connexion…";
+            if (await Wifi.JoinAsync(spot, password)) WifiLater();
+            else note.Text = password is null ? "Ça n'a pas marché" : "Ça n'a pas marché, vérifie le mot de passe";
+        }
+
+        async void WifiLater() { var mine = page; await Task.Delay(600); if (mine == page && Open) WifiPage(); }
+
+        static Border Button(string text, Action click)
+        {
+            var words = Say(text, 13, true, Night);
+            var key = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 8, 14, 9), Margin = new Thickness(42, 2, 10, 8), HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand, Child = words };
+            key.MouseLeftButtonUp += (_, e) => { e.Handled = true; click(); };
+            return key;
+        }
+    }
+
+    private async void BluePage()
+    {
+        var list = NewPage("Bluetooth", "ms-settings:bluetooth");
+        var mine = page;
+        list.Children.Add(Hint("Je regarde tes appareils…"));
+        var devices = await Bluetooth.ListAsync();
+        if (mine != page) return;
+        list.Children.Clear();
+        if (devices.Count == 0) list.Children.Add(Hint(blueRadio is null ? "Ce PC n'a pas de Bluetooth." : "Aucun appareil associé."));
+        // Windows ne laisse pas les applis brancher un appareil : le clic ouvre sa page.
+        if (blueRadio is { State: not RadioState.On }) list.Children.Add(Hint("Le Bluetooth est coupé."));
+        foreach (var (name, on) in devices) list.Children.Add(Line("\uE702", name, on ? "Connecté" : "Pas connecté", Settings));
+        list.Children.Add(Line("\uE710", "Ajouter un appareil", null, Settings));
+        void Settings() { Leave(); Windows32.Launch("ms-settings:bluetooth"); }
+    }
+
+    private async void SoundPage()
+    {
+        var list = NewPage("Sortie du son", "ms-settings:sound");
+        var mine = page;
+        var outputs = await Outputs.ListAsync();
+        if (mine != page) return;
+        if (outputs.Count == 0) list.Children.Add(Hint("Aucune sortie de son."));
+        foreach (var (id, name, here) in outputs) list.Children.Add(Line(here ? "\uE73E" : "\uE995", name, here ? "Le son sort ici" : null, () => { Outputs.Choose(id); Home(); }));
+    }
+
+    // ——— Ce qu'on allume et qu'on éteint ———
 
     private async void Switch(Radio? radio)
     {
         if (radio is null) return;
         await Status.SwitchAsync(radio);
+        await Task.Delay(300);
+        ShowRadios();
+    }
+
+    // Coupe tout, puis rallume seulement ce qui l'était.
+    private async void Fly()
+    {
+        var radios = await Status.RadiosAsync();
+        var on = radios.Where(r => r.State == RadioState.On).ToList();
+        if (on.Count > 0) grounded = [.. on.Select(r => r.Kind)];
+        foreach (var radio in on.Count > 0 ? on : radios.Where(r => grounded.Count == 0 ? r.Kind == RadioKind.WiFi : grounded.Contains(r.Kind))) await Status.SwitchAsync(radio);
         await Task.Delay(300);
         ShowRadios();
     }
@@ -388,17 +556,12 @@ internal sealed class QuickPanel : Panel2
 
     protected override void Refresh()
     {
-        var (a, b) = Owner2.View.Tones;
-        var brush = new LinearGradientBrush(a, b, 0);
-        brush.Freeze();
-        (volume.Color, bright.Color) = (brush, brush);
+        Home();
         if (Status.Volume is { } v) { volume.At = v.Level; ShowVolume(v.Level, v.Mute); }
         battery.Text = Status.Battery is { } p ? p.Charging ? $"Batterie {p.Percent} %, branchée" : $"Batterie {p.Percent} %" : "Branché sur secteur";
-        foreach (var row in rows.Values) row.Slide.Color = brush;
         ShowMixer();
         mixerScroll.ScrollToTop();
         watch.Start();
-        ShowRadios();
         ShowMusic();
         ShowLight();
     }
@@ -432,7 +595,7 @@ internal sealed class QuickPanel : Panel2
         (label.Width, label.Margin, label.ToolTip) = (92, new Thickness(0, 0, 10, 0), name);
         (loud.Width, loud.TextAlignment) = (46, TextAlignment.Right);
         MixRow row = null!;
-        var slide = new Slide(v => { row.App.Set(v); ShowLoud(row, v, false); }) { Color = volume.Color };
+        var slide = new Slide(v => { row.App.Set(v); ShowLoud(row, v, false); });
         var key = Key2(icon, () =>
         {
             try { var mute = !row.App.Mute; row.App.SetMute(mute); ShowLoud(row, row.App.Level, mute); } catch { }
@@ -458,25 +621,24 @@ internal sealed class QuickPanel : Panel2
     private async void ShowRadios()
     {
         var net = Status.Network;
-        Paint(wifi, wifiRadio = await Status.RadioAsync(RadioKind.WiFi), net is { Wifi: true } ? net.Name : "Activé");
-        Paint(blue, blueRadio = await Status.RadioAsync(RadioKind.Bluetooth), "Activé");
-        void Paint((Border Tile, TextBlock Name, TextBlock State) t, Radio? radio, string on)
+        var radios = await Status.RadiosAsync();
+        (wifiRadio, blueRadio) = (radios.FirstOrDefault(r => r.Kind == RadioKind.WiFi), radios.FirstOrDefault(r => r.Kind == RadioKind.Bluetooth));
+        Paint(wifi, wifiRadio, net is { Wifi: true } ? net.Name : "Activé");
+        Paint(blue, blueRadio, "Activé");
+        plane.Light(radios.Count > 0 && radios.All(r => r.State != RadioState.On));
+        static void Paint(Tile2 tile, Radio? radio, string on)
         {
             var lit = radio?.State == RadioState.On;
-            t.State.Text = radio is null ? "Absent" : lit ? on : "Coupé";
-            t.Tile.Background = lit ? Tint(Owner2.View.Tones.Item1, 0x70) : Field;
+            tile.State!.Text = radio is null ? "Absent" : lit ? on : "Coupé";
+            tile.Light(lit);
         }
     }
-
-    private static Brush Tint(Color c, byte alpha) => Solid(alpha, c.R, c.G, c.B);
 
     private async void ShowMusic()
     {
         var now = await Music.NowAsync();
         music.Visibility = now is null ? Visibility.Collapsed : Visibility.Visible;
-        if (now is null) return;
-        (song.Text, artist.Text, cover.Source) = (now.Title, now.Artist, now.Cover);
-        play.Text = now.Playing ? "\uE769" : "\uE768";
+        if (now is not null) player.Show(now);
     }
 }
 
@@ -502,8 +664,20 @@ internal sealed class HiddenPanel : Panel2
     protected override void Refresh()
     {
         list.Children.Clear();
+        foreach (var (id, (name, count)) in Owner2.Missed)
+        {
+            var place = "shell:AppsFolder\\" + id;
+            var logo = Picture(ImageService.ShellIcon(place, 64), 24);
+            logo.Margin = new Thickness(0, 0, 12, 0);
+            var number = new Border { Background = Alert, CornerRadius = new CornerRadius(9), MinWidth = 18, Height = 18, Padding = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center, Child = Say(count.ToString(), 11, true) };
+            ((TextBlock)number.Child).HorizontalAlignment = HorizontalAlignment.Center;
+            list.Children.Add(Key2(Row((logo, Dock.Left), (number, Dock.Right), (Say(name), Dock.Left)), () => { Leave(); Windows32.Launch(place); }, "Cette appli t'a envoyé quelque chose"));
+        }
+        // Montrées, donc vues.
+        Owner2.Missed.Clear();
+        Owner2.View.Wake();
         var apps = Library.InBackground();
-        if (apps.Count == 0) list.Children.Add(new TextBlock { Text = "Aucune appli en fond.", Margin = new Thickness(10, 4, 0, 8) });
+        if (apps.Count == 0 && list.Children.Count == 0) list.Children.Add(new TextBlock { Text = "Aucune appli en fond.", Margin = new Thickness(10, 4, 0, 8) });
         foreach (var app in apps)
         {
             var name = Say(app.Name, 14);
@@ -559,9 +733,8 @@ internal sealed class MonthPanel : Panel2
         var start = (int)culture.DateTimeFormat.FirstDayOfWeek;
         for (var i = 0; i < 7; i++) days.Children.Add(Cell(culture.DateTimeFormat.ShortestDayNames[(start + i) % 7], Dim, null));
         var day = shown.AddDays(-(((int)shown.DayOfWeek - start + 7) % 7));
-        var (a, _) = Owner2.View.Tones;
         for (var i = 0; i < 42; i++, day = day.AddDays(1))
-            days.Children.Add(Cell(day.Day.ToString(), day.Month == shown.Month ? Brushes.White : Solid(0x58, 255, 255, 255), day == DateTime.Today ? Solid(0xA0, a.R, a.G, a.B) : null));
+            days.Children.Add(Cell(day.Day.ToString(), day == DateTime.Today ? Night : day.Month == shown.Month ? Brushes.White : Solid(0x58, 255, 255, 255), day == DateTime.Today ? Brushes.White : null));
     }
 
     private static Grid Cell(string text, Brush color, Brush? back)

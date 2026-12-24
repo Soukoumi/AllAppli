@@ -8,47 +8,109 @@ namespace Manege.Services;
 internal static class Music
 {
     internal static readonly (Color, Color) Default = (Color.FromRgb(0xF2, 0x8C, 0x5A), Color.FromRgb(0xE4, 0x57, 0x6B));
-    private static GlobalSystemMediaTransportControlsSessionManager? manager;
-    private static string known = "";
-    private static BitmapSource? cover;
-    private static long changedAt;
-    private static bool again;
-
-    internal sealed record Song(string Title, string Artist, bool Playing, BitmapSource? Cover, string Source);
-
-    // Le morceau en cours, ou null si aucun lecteur n'est ouvert.
-    internal static async Task<Song?> NowAsync()
+    internal sealed record Song(string Title, string Artist, bool Playing, BitmapSource? Cover, string Source, TimeSpan At = default, TimeSpan Length = default, DateTimeOffset Read = default, bool Seeks = false, bool IsMusic = false)
     {
-        try
+        // Les lecteurs ne donnent leur position que de temps en temps : entre deux, on compte nous-mêmes.
+        internal TimeSpan Position
         {
-            manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            if (manager.GetCurrentSession() is not { } session) return null;
-            var song = await session.TryGetMediaPropertiesAsync();
-            if (string.IsNullOrWhiteSpace(song.Title)) return null;
-            // La pochette n'est relue que pour un nouveau morceau, puis une fois de plus :
-            // juste après un changement, le lecteur donne parfois encore celle d'avant.
-            var now = $"{song.Title}|{song.Artist}|{song.Thumbnail is not null}";
-            var fresh = now != known;
-            if (fresh) (known, changedAt, again) = (now, Environment.TickCount64, true);
-            if (fresh || again && Environment.TickCount64 - changedAt > 1800)
+            get
             {
-                if (!fresh) again = false;
-                try { cover = await CoverAsync(song, 128); } catch { cover = null; }
+                var now = Playing ? At + (DateTimeOffset.Now - Read) : At;
+                return now < TimeSpan.Zero ? TimeSpan.Zero : now > Length ? Length : now;
             }
-            var playing = session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-            return new Song(song.Title, song.Artist, playing, cover, session.SourceAppUserModelId ?? "");
         }
-        catch { return null; }
     }
 
-    internal static Task Toggle() => Do(s => s.TryTogglePlayPauseAsync().AsTask());
-    internal static Task Next() => Do(s => s.TrySkipNextAsync().AsTask());
-    internal static Task Previous() => Do(s => s.TrySkipPreviousAsync().AsTask());
+    // Un lecteur ouvert. Relire son morceau à chaque fois laisserait la pochette s'entasser en mémoire : on attend qu'il annonce un changement.
+    private sealed class Player
+    {
+        internal readonly GlobalSystemMediaTransportControlsSession Session;
+        internal readonly string Source;
+        internal GlobalSystemMediaTransportControlsSessionMediaProperties? Sheet;
+        internal BitmapSource? Cover;
+        internal volatile bool Changed = true;
+        internal long ReadAt;
+        internal bool Again;
 
-    private static async Task Do(Func<GlobalSystemMediaTransportControlsSession, Task> what)
+        internal Player(GlobalSystemMediaTransportControlsSession session)
+        {
+            (Session, Source) = (session, session.SourceAppUserModelId ?? "");
+            session.MediaPropertiesChanged += OnChanged;
+        }
+
+        private void OnChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs e) => Changed = true;
+        internal void Leave() { try { Session.MediaPropertiesChanged -= OnChanged; } catch { } }
+    }
+
+    private static GlobalSystemMediaTransportControlsSessionManager? manager;
+    private static readonly SemaphoreSlim turn = new(1);
+    private static List<Player> players = [];
+    private static string? current;
+    private static volatile bool moved = true;
+
+    // Les lecteurs ouverts, avec le nom que Windows leur donne.
+    internal static IEnumerable<string> Sources => players.Select(p => p.Source);
+
+    // Le morceau en cours, ou null si aucun lecteur n'est ouvert.
+    internal static Task<Song?> NowAsync() => ReadAsync(null);
+
+    // Celui d'un lecteur précis.
+    internal static async Task<Song?> ReadAsync(string? source)
+    {
+        await turn.WaitAsync();
+        try
+        {
+            if (manager is null)
+            {
+                manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+                manager.SessionsChanged += (_, _) => moved = true;
+                manager.CurrentSessionChanged += (_, _) => moved = true;
+            }
+            if (moved)
+            {
+                moved = false;
+                foreach (var old in players) old.Leave();
+                players = [];
+                current = manager.GetCurrentSession()?.SourceAppUserModelId;
+                players = [.. manager.GetSessions().Select(s => new Player(s))];
+            }
+            if (Find(source) is not { } player) return null;
+            if (player.Changed)
+            {
+                player.Changed = false;
+                try { player.Sheet = await player.Session.TryGetMediaPropertiesAsync(); }
+                catch { player.Changed = true; throw; }
+                (player.ReadAt, player.Again) = (Environment.TickCount64, true);
+                await Dress(player);
+            }
+            // Juste après un changement, le lecteur donne parfois encore la pochette d'avant.
+            else if (player.Again && Environment.TickCount64 - player.ReadAt > 1800) { player.Again = false; await Dress(player); }
+            if (string.IsNullOrWhiteSpace(player.Sheet?.Title)) return null;
+            var state = player.Session.GetPlaybackInfo();
+            var time = player.Session.GetTimelineProperties();
+            var playing = state.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            return new Song(player.Sheet.Title, player.Sheet.Artist ?? "", playing, player.Cover, player.Source,
+                time.Position - time.StartTime, time.EndTime - time.StartTime, time.LastUpdatedTime.Year > 2000 ? time.LastUpdatedTime : DateTimeOffset.Now, state.Controls.IsPlaybackPositionEnabled,
+                // Un navigateur dit « musique » même pour une vidéo, mais seule une vraie chanson a un album.
+                state.PlaybackType == global::Windows.Media.MediaPlaybackType.Music && !string.IsNullOrWhiteSpace(player.Sheet.AlbumTitle) && !string.IsNullOrWhiteSpace(player.Sheet.Artist));
+        }
+        catch { moved = true; return null; }
+        finally { turn.Release(); }
+
+        static async Task Dress(Player player) { try { player.Cover = player.Sheet is { } sheet ? await CoverAsync(sheet, 128) : null; } catch { player.Cover = null; } }
+    }
+
+    private static Player? Find(string? source) => players.Find(p => p.Source == (source ?? current)) ?? (source is null ? players.FirstOrDefault() : null);
+
+    internal static Task Toggle(string? source = null) => Do(source, s => s.TryTogglePlayPauseAsync().AsTask());
+    internal static Task Next(string? source = null) => Do(source, s => s.TrySkipNextAsync().AsTask());
+    internal static Task Previous(string? source = null) => Do(source, s => s.TrySkipPreviousAsync().AsTask());
+    internal static Task Seek(string? source, TimeSpan at) => Do(source, s => s.TryChangePlaybackPositionAsync((s.GetTimelineProperties().StartTime + at).Ticks).AsTask());
+
+    private static async Task Do(string? source, Func<GlobalSystemMediaTransportControlsSession, Task> what)
     {
         if (Config.Capture) return;
-        try { if (manager?.GetCurrentSession() is { } session) await what(session); } catch { }
+        try { if (Find(source) is { } player) await what(player.Session); } catch { }
     }
 
     private static async Task<BitmapSource?> CoverAsync(GlobalSystemMediaTransportControlsSessionMediaProperties song, int width)

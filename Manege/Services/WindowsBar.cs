@@ -67,9 +67,9 @@ internal static class WindowsBar
 
     private static AppBarData Data(IntPtr window) => new() { Size = Marshal.SizeOf<AppBarData>(), Window = window };
 
-    internal const byte B = 0x42, A = 0x41, N = 0x4E;
+    internal const byte B = 0x42, N = 0x4E, D = 0x44, P = 0x50;
 
-    // Les raccourcis de Windows : menu Démarrer (seule), icônes près de l'heure (B), Wi-Fi et volume (A), notifications (N).
+    // Les raccourcis de Windows : menu Démarrer (seule), icônes près de l'heure (B), notifications (N), bureau (D), projeter (P).
     internal static void WindowsKey(byte? key = null)
     {
         if (Config.Capture) return;

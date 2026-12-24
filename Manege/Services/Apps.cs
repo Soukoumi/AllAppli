@@ -18,7 +18,7 @@ internal sealed class AppEntry
     // Les notifications pas encore vues, et vrai quand l'appli réclame l'attention sans donner de numéro.
     internal int Unread { get; set; }
     internal bool Calls { get; set; }
-    // Discord : ses clignotements, le dernier compté, et si sa pastille de Windows est apparue depuis.
+    // Badged : Windows montre une pastille sur son bouton. Pour Discord, ses clignotements et le dernier compté.
     internal bool IsDiscord => Path.GetFileName(Exe ?? "").StartsWith("Discord", StringComparison.OrdinalIgnoreCase) || AppId is null && Name.StartsWith("Discord", StringComparison.OrdinalIgnoreCase);
     internal Flashes Flashes { get; } = new();
     internal long Flashed { get; set; } = long.MinValue / 2;
@@ -28,17 +28,15 @@ internal sealed class AppEntry
     internal double Shift { get; set; }   // Le chemin qui reste à faire pour rejoindre sa place.
 
     // La couleur principale du logo : la lumière sous l'appli quand elle est ouverte.
-    private (Brush Full, Brush Glow)? light;
-    internal (Brush Full, Brush Glow) Light => light ??= MakeLight();
+    private Brush? light;
+    internal Brush Light => light ??= MakeLight();
 
-    private (Brush, Brush) MakeLight()
+    private Brush MakeLight()
     {
         var color = Icon is { } icon && Music.Pick(icon) is var picked && picked != Music.Default ? picked.Item1 : Color.FromRgb(0xE8, 0xE4, 0xE0);
         var full = new SolidColorBrush(color);
-        var glow = new LinearGradientBrush(Color.FromArgb(0, color.R, color.G, color.B), Color.FromArgb(0x78, color.R, color.G, color.B), 90);
         full.Freeze();
-        glow.Freeze();
-        return (full, glow);
+        return full;
     }
 
     internal bool Owns(Windows32.Owner owner)
@@ -113,7 +111,7 @@ internal static class Apps
         {
             var now = open.TryGetValue(app, out var list) ? list : [];
             var active = now.Contains(front);
-            changed |= now.Count > 0 != app.Windows.Count > 0 || active != app.Active;
+            changed |= now.Count != app.Windows.Count || active != app.Active;
             (app.Windows, app.Active) = (now, active);
             // Ouverte devant nous : c'est vu.
             if (active && (app.Unread > 0 || app.Calls)) (app.Unread, app.Calls, changed) = (0, false, true);

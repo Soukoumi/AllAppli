@@ -42,8 +42,8 @@ internal sealed class Flashes(double beat)
 
 internal static class Pastille
 {
-    // Vrai si la barre cachée de Windows montre une pastille sur cette appli, null si on ne trouve pas son bouton.
-    internal static Task<bool?> On(string app) => Task.Run(() =>
+    // Les boutons de la barre cachée de Windows, et vrai pour ceux qui portent une pastille. Null si on ne la trouve pas.
+    internal static Task<Dictionary<string, bool>?> Read() => Task.Run(() =>
     {
         try
         {
@@ -55,18 +55,17 @@ internal static class Pastille
                 if (name.ToString() == "Windows.UI.Input.InputSite.WindowClass") inside = hwnd;
                 return inside == IntPtr.Zero;
             }, IntPtr.Zero);
-            if (inside == IntPtr.Zero) return (bool?)null;
-            bool? Look(AutomationElement element, int depth, bool mine)
+            if (inside == IntPtr.Zero) return (Dictionary<string, bool>?)null;
+            var found = new Dictionary<string, bool>();
+            Look(AutomationElement.FromHandle(inside), 0, null);
+            return found;
+            void Look(AutomationElement element, int depth, string? button)
             {
                 var id = element.Current.AutomationId;
-                if (mine && id == "OverlayIcon") return true;
-                mine |= id.StartsWith("Appid:") && id.Contains(app, StringComparison.OrdinalIgnoreCase);
-                bool? found = mine ? false : null;
-                for (var next = depth < 8 ? TreeWalker.RawViewWalker.GetFirstChild(element) : null; next is not null; next = TreeWalker.RawViewWalker.GetNextSibling(next))
-                    if (Look(next, depth + 1, mine) is { } answer) { found = answer; if (answer) break; }
-                return found;
+                if (button is not null && id == "OverlayIcon") { found[button] = true; return; }
+                if (id.StartsWith("Appid:")) found.TryAdd(button = id[6..].Trim(), false);
+                for (var next = depth < 8 ? TreeWalker.RawViewWalker.GetFirstChild(element) : null; next is not null; next = TreeWalker.RawViewWalker.GetNextSibling(next)) Look(next, depth + 1, button);
             }
-            return Look(AutomationElement.FromHandle(inside), 0, false);
         }
         catch { return null; }
     });

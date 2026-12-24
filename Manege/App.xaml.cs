@@ -57,8 +57,6 @@ public partial class App : Application
         var firstTime = config.Pinned is null;
         config.Pinned ??= Apps.PinnedInWindows();
         foreach (var path in config.Pinned) if (Apps.FromPath(path) is { } app) apps.Add(app);
-        // Un fichier supprimé quitte le dépôt, mais pas celui d'une clé USB débranchée.
-        config.Depot.RemoveAll(f => !Path.Exists(f) && Directory.Exists(Path.GetPathRoot(f)));
         Apps.Refresh(apps);
         BuildWindow();
         if (firstTime) { config.Save(); StartupService.SetEnabled(true); }
@@ -252,6 +250,7 @@ public partial class App : Application
         if (ticks % 8 == 0 && view.RefreshState() || ticks % 20 == 0) view.Wake();   // L'heure, le Wi-Fi, le volume.
         if (ticks == 16) Library.Load(() => { });
         if (ticks % 4 == 1) ReadSong();
+        view.Sing();
         if (ticks % 12 == 3) ReadNotifs();
         Hide();
         if (ticks % 4 == 0) StayInFront();
@@ -265,11 +264,27 @@ public partial class App : Application
     private async void ReadNotifs()
     {
         foreach (var (id, name) in await Notifs.Fresh()) Notify(id, name);
-        // Lu ailleurs, sur le téléphone par exemple : Discord enlève sa pastille, on enlève le numéro.
-        if (apps.Find(a => a.IsDiscord && a.Unread > 0) is not { } app || await Pastille.On("Discord") is not { } on) return;
-        if (on) app.Badged = true;
-        else if (app.Badged) { (app.Unread, app.Badged) = (0, false); view.Wake(); }
+        if (ticks % 24 == 3 && await Pastille.Read() is { } buttons) Spot(buttons);
     }
+
+    // Les pastilles que Windows montre sur ses boutons : elles disent aussi ce qui attendait avant l'ouverture de Manège.
+    internal void Spot(Dictionary<string, bool> buttons)
+    {
+        foreach (var group in buttons.GroupBy(b => Notifs.AppOf(apps, b.Key, "")))
+        {
+            if (group.Key is not { } app) continue;
+            var on = group.Any(b => b.Value);
+            if (on == app.Badged) continue;
+            app.Badged = on;
+            if (on) app.Calls |= !app.Active && app.Unread == 0;
+            // Lu ailleurs, sur le téléphone par exemple : l'appli enlève sa pastille, on enlève la nôtre.
+            else (app.Unread, app.Calls) = (0, false);
+            view.Wake();
+        }
+    }
+
+    // Ce qu'ont reçu les applis qui ne sont pas dans la barre, jusqu'à ce qu'on ouvre la flèche.
+    internal Dictionary<string, (string Name, int Count)> Missed { get; } = [];
 
     private void Count(AppEntry app)
     {
@@ -279,11 +294,20 @@ public partial class App : Application
 
     internal void Notify(string id, string name)
     {
-        if (Notifs.AppOf(apps, id, name) is not { Active: false } app) return;
+        if (Notifs.AppOf(apps, id, name) is not { } app)
+        {
+            Missed[id] = (name, Missed.TryGetValue(id, out var known) ? known.Count + 1 : 1);
+            view.Wake();
+            return;
+        }
+        if (app.Active) return;
         // Déjà comptée par son clignotement.
         if (Environment.TickCount64 - app.Flashed < 10000) return;
         Count(app);
     }
+
+    // Le lecteur que tient cette appli, s'il y en a un : Spotify, ou la vidéo d'un navigateur.
+    internal string? PlayerOf(AppEntry app) => Music.Sources.FirstOrDefault(s => Notifs.AppOf(apps, s, "") == app);
 
     private bool reading;
 
@@ -291,8 +315,11 @@ public partial class App : Application
     {
         if (reading) return;
         reading = true;
-        view.SetSong(await Music.NowAsync());
+        var song = await Music.NowAsync();
+        view.SetSong(song);
+        view.SetLyrics(config.Lyrics ? Lyrics.Of(song) : null);
         reading = false;
+        if (config.Lyrics) await Lyrics.FindAsync(song);
     }
 
     // La pochette ramène le lecteur devant ; les boutons commandent la musique.
@@ -300,9 +327,7 @@ public partial class App : Application
     {
         if (button == 0)
         {
-            var player = apps.Find(a => a.Windows.Count > 0 && song is not null && (string.Equals(a.AppId, song.Source, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(Path.GetFileName(a.Exe), song.Source, StringComparison.OrdinalIgnoreCase)));
-            if (player is not null) Windows32.Show(player.Windows[0]);
+            if (song is not null && Notifs.AppOf(apps, song.Source, "") is { Windows.Count: > 0 } player) Windows32.Show(player.Windows[0]);
             else Toggle(BarView.Zone.Quick);
             return;
         }
@@ -383,23 +408,7 @@ public partial class App : Application
         m.IsOpen = true;
     }
 
-    internal void DepotMenu(int item)
-    {
-        var m = new ContextMenu();
-        if (item >= 0)
-        {
-            var file = config.Depot[item];
-            m.Items.Add(Item("Ouvrir", () => Windows32.Launch(file)));
-            m.Items.Add(Item("Retirer du dépôt", () => { config.Depot.Remove(file); config.Save(); view.Wake(); }));
-            m.Items.Add(new Separator());
-        }
-        foreach (var file in config.Depot.Skip(5).ToList()) m.Items.Add(Item(Path.GetFileName(file), () => Windows32.Launch(file)));
-        if (config.Depot.Count > 0) m.Items.Add(Item("Vider le dépôt (les fichiers restent dans leur dossier)", () => { config.Depot.Clear(); config.Save(); view.Wake(); }));
-        else m.Items.Add(new MenuItem { Header = "Glisse un fichier sur la barre pour le garder ici", IsEnabled = false });
-        Open(m);
-    }
-
-    internal void Menu(AppEntry? app)
+    internal void Menu(AppEntry? app, bool music = false)
     {
         var m = new ContextMenu();
         if (app is not null)
@@ -412,6 +421,7 @@ public partial class App : Application
         }
         else
         {
+            if (music) m.Items.Add(Item(config.Lyrics ? "Cacher les paroles" : "Montrer les paroles", () => { config.Lyrics = !config.Lyrics; config.Save(); ReadSong(); }));
             m.Items.Add(Item("Choisir les couleurs…", PickColors));
             m.Items.Add(Item("Ouvrir au démarrage du PC", () => StartupService.SetEnabled(!StartupService.IsEnabled()), StartupService.IsEnabled()));
             m.Items.Add(new Separator());

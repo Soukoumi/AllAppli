@@ -8,14 +8,13 @@ using Manege.Services;
 
 namespace Manege;
 
-// Le dessin de la barre : le son au fond, les applis qui tournent, le dépôt et l'heure.
+// Le dessin de la barre : le son au fond, les applis qui tournent et l'heure.
 internal sealed class BarView : FrameworkElement
 {
     internal const double High = 48, Low = 48, Head = 66, Icon = 32, Step = 48;
-    private const double StartWide = 58, GamesWide = 44, BinWide = 44, BoostWide = 44, TrayWide = 30, ClockWide = 152, DepotStep = 34;
-    private const int DepotShown = 5;
+    private const double StartWide = 54, GamesWide = 44, BinWide = 44, TrayWide = 34, ClockWide = 96, DeskWide = 12;
 
-    internal enum Zone { None, Start, Games, Bin, Boost, Music, Apps, Depot, Tray, Quick, Clock }
+    internal enum Zone { None, Start, Games, Bin, Music, Apps, Tray, Quick, Clock, Desk }
 
     private readonly App owner;
     private readonly List<AppEntry> apps;
@@ -26,10 +25,14 @@ internal sealed class BarView : FrameworkElement
     private double? mouse;
     private double aim;
     private Music.Song? song;
+    internal Music.Song? Song => song;
     private ImageBrush? cover;
-    private FormattedText? songName, songArtist;
+    private FormattedText? songName, songArtist, sung;
+    private Lyrics.Line[]? lyrics;
+    private Lyrics.Line? singing;
+    private double wider;
     private Zone over;
-    private bool running, dropping, placed;
+    private bool running, placed;
     private TimeSpan lastFrame;
     private AppEntry? carried;
     private long pressedAt;
@@ -45,7 +48,7 @@ internal sealed class BarView : FrameworkElement
 
     internal bool Away { get; private set; }
     internal bool Sliding => carried is not null || press is { Zone: Zone.Apps, Moved: > 5 };
-    internal bool Busy => press is not null || dropping;
+    internal bool Busy => press is not null || binning;
     internal int Frames { get; private set; }
     internal double Turn => turn;
 
@@ -53,8 +56,8 @@ internal sealed class BarView : FrameworkElement
         Sunk = Frozen(Color.FromArgb(0x3C, 0, 0, 0)), Touch = Frozen(Color.FromArgb(1, 0, 0, 0)), Snow = Frozen(Colors.White), TopLine = Frozen(Color.FromArgb(0x30, 255, 255, 255));
     // L'encre : claire d'habitude, foncée sur une barre claire.
     private static Brush White = Snow, Dim = Frozen(Color.FromArgb(0xC0, 255, 255, 255)), Faint = Frozen(Color.FromArgb(0x50, 255, 255, 255));
-    private static Pen Sign = FrozenPen(Colors.White, 1.7);
-    private Brush? plain;
+    private static Brush Tile = Soft;
+    private Brush? plain, ring;
     private static readonly Brush Alert = Solid("#E0301E");
     private static readonly Typeface Bold = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
     private static Brush Solid(string tone) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(tone)); b.Freeze(); return b; }
@@ -102,11 +105,11 @@ internal sealed class BarView : FrameworkElement
     {
         var bar = Read(config.BarColor);
         Matter.Choose(bar);
-        strip = null;
+        (strip, ring) = (null, null);
         plain = bar is { } b ? Frozen(b) : null;
         var ink = bar is { } c && 0.299 * c.R + 0.587 * c.G + 0.114 * c.B > 150 ? Color.FromRgb(0x1C, 0x17, 0x1A) : System.Windows.Media.Colors.White;
-        (White, Dim, Faint, Sign) = (Frozen(ink), Frozen(Color.FromArgb(0xC0, ink.R, ink.G, ink.B)), Frozen(Color.FromArgb(0x50, ink.R, ink.G, ink.B)), FrozenPen(ink, 1.7));
-        (name, songName, songArtist) = (null, null, null);
+        (White, Dim, Faint, Tile) = (Frozen(ink), Frozen(Color.FromArgb(0xC0, ink.R, ink.G, ink.B)), Frozen(Color.FromArgb(0x50, ink.R, ink.G, ink.B)), Frozen(Color.FromArgb(0x26, ink.R, ink.G, ink.B)));
+        (name, songName, songArtist, sung) = (null, null, null, null);
         words.Clear();
         var wave = Read(config.WaveColor);
         Paint((wave ?? found.Item1, Read(config.WaveEnd) ?? wave ?? found.Item2));
@@ -131,34 +134,31 @@ internal sealed class BarView : FrameworkElement
     // La matière, le Wi-Fi, le volume et la batterie. Vrai si quelque chose a changé.
     internal bool RefreshState()
     {
-        var fresh = new List<string> { Status.Network is not { } net ? "\uF384" : !net.Wifi ? "\uE839" : net.Bars >= 4 ? "\uE701" : net.Bars == 3 ? "\uE874" : net.Bars == 2 ? "\uE873" : "\uE872" };
+        var fresh = new List<string> { Status.Network is not { } net ? "\uF384" : !net.Wifi ? "\uE839" : QuickPanel.Waves(net.Bars) };
         if (Status.Volume is { } v) fresh.Add(QuickPanel.VolumeGlyph(v.Level, v.Mute));
         if (Status.Battery is { } p)
         {
             var step = (int)Math.Round(p.Percent / 10.0);
             fresh.Add(((char)(p.Charging ? step == 10 ? 0xEA93 : step == 9 ? 0xE83E : 0xE85A + step : step == 10 ? 0xE83F : 0xE850 + step)).ToString());
         }
-        var changed = !fresh.SequenceEqual(state) | Voisine.Jaquette.Look() | Voisine.Benne.Look() | Voisine.Turbine.Look();
+        var changed = !fresh.SequenceEqual(state) | Voisine.Jaquette.Look() | Voisine.Benne.Look();
         state = [.. fresh];
-        if (Matter.Refresh()) { strip = null; changed = true; }
+        if (Matter.Refresh()) { (strip, ring) = (null, null); changed = true; }
         return changed;
     }
 
     // ——— Les places ———
 
     private Rect Bar => new(0, ActualHeight - High + hidden * (High + 2), ActualWidth, High);
-    private double DepotWide => config.Depot.Count == 0 ? 92 : 10 + Math.Min(DepotShown, config.Depot.Count) * DepotStep;
-    private double QuickWide => 12 + Math.Max(1, state.Length) * 25;
-    private double ClockLeft => Bar.Right - ClockWide - 4;
+    private double QuickWide => 14 + Math.Max(1, state.Length) * 25;
+    private double ClockLeft => Bar.Right - DeskWide - ClockWide;
     private double QuickLeft => ClockLeft - QuickWide;
     private double TrayLeft => QuickLeft - TrayWide;
-    private double DepotLeft => TrayLeft - DepotWide - 4;
     private double BinLeft => Bar.Left + StartWide + (Voisine.Jaquette.Here ? GamesWide : 0);
-    private double BoostLeft => BinLeft + (Voisine.Benne.Here ? BinWide : 0);
-    private double MusicLeft => BoostLeft + (Voisine.Turbine.Here ? BoostWide : 0);
-    private double MusicWide => song is null ? 0 : ActualWidth < 1200 ? 190 : 250;
+    private double MusicLeft => BinLeft + (Voisine.Benne.Here ? BinWide : 0) + 4;
+    private double MusicWide => song is null ? 0 : (ActualWidth < 1200 ? 190 : 250) + wider;
     internal double TrackLeft => MusicLeft + MusicWide;
-    internal double TrackWide => Math.Max(0, DepotLeft - 8 - TrackLeft);
+    internal double TrackWide => Math.Max(0, TrayLeft - 8 - TrackLeft);
     // La longueur du tour : au moins la barre entière, pour sortir d'un côté avant de revenir de l'autre.
     private double Loop => Math.Max(apps.Count * Step, TrackWide + Step);
 
@@ -166,13 +166,12 @@ internal sealed class BarView : FrameworkElement
         x < Bar.Left || x > Bar.Right ? Zone.None
         : x < Bar.Left + StartWide ? Zone.Start
         : x < BinLeft ? Zone.Games
-        : x < BoostLeft ? Zone.Bin
-        : x < MusicLeft ? Zone.Boost
+        : x < MusicLeft ? Zone.Bin
         : x < TrackLeft ? Zone.Music
-        : x < DepotLeft - 4 ? Zone.Apps
-        : x < TrayLeft - 2 ? Zone.Depot
+        : x < TrayLeft - 4 ? Zone.Apps
         : x < QuickLeft ? Zone.Tray
-        : x < ClockLeft ? Zone.Quick : Zone.Clock;
+        : x < ClockLeft ? Zone.Quick
+        : x < Bar.Right - DeskWide ? Zone.Clock : Zone.Desk;
 
     private static double Mod(double a, double b) => (a % b + b) % b;
 
@@ -183,12 +182,6 @@ internal sealed class BarView : FrameworkElement
         for (var i = 0; i < apps.Count; i++)
             if (Math.Abs(apps[i].X - x) <= Step / 2 && (best < 0 || Math.Abs(apps[i].X - x) < Math.Abs(apps[best].X - x))) best = i;
         return best;
-    }
-
-    private int DepotAt(double x)
-    {
-        var i = (int)Math.Floor((x - DepotLeft - 5) / DepotStep);
-        return i >= 0 && i < Math.Min(DepotShown, config.Depot.Count) ? i : -1;
     }
 
     private void Place()
@@ -259,7 +252,7 @@ internal sealed class BarView : FrameworkElement
         Wake();
     }
 
-    internal void Redo() { strip = null; words.Clear(); name = songName = songArtist = null; Wake(); }
+    internal void Redo() { (strip, ring) = (null, null); words.Clear(); name = songName = songArtist = sung = null; Wake(); }
 
     internal void Wake()
     {
@@ -275,16 +268,18 @@ internal sealed class BarView : FrameworkElement
         var now = ((RenderingEventArgs)e).RenderingTime;
         if (lastFrame == default) { lastFrame = now; return; }
         var elapsed = (now - lastFrame).TotalMilliseconds;
-        var moving = press is not null || dropping || Math.Abs(speed) > 0.05 || pull != 0 || Math.Abs(hidden - (Away ? 1 : 0)) > 0.002
+        var moving = press is not null || binning || Math.Abs(speed) > 0.05 || pull != 0 || Math.Abs(hidden - (Away ? 1 : 0)) > 0.002
             || Math.Abs(zoom - ZoomWanted) > 0.004 || apps.Exists(a => a.Jump > 0 || a.Shift != 0);
-        var singing = sound.Playing || late.Any(h => h > 0);
+        // Le temps qu'une nouvelle ligne de paroles finisse d'arriver, même quand la vague dort.
+        var coming = singing is { } line && song is { Playing: true } s && (s.Position - line.At).TotalMilliseconds is >= 0 and < 300;
+        var playing = sound.Playing || late.Any(h => h > 0) || coming;
         // La musique seule se contente de 30 images par seconde ; un geste a droit à tout.
         if (elapsed < (moving ? 4 : 30)) return;
         lastFrame = now;
         Advance(Math.Min(4, elapsed / 16.67));
         Frames++;
         InvalidateVisual();
-        if (moving || singing) return;
+        if (moving || playing) return;
         running = false;
         CompositionTarget.Rendering -= OnFrame;
     }
@@ -354,14 +349,13 @@ internal sealed class BarView : FrameworkElement
         else dc.DrawImage(strip, bar);
         DrawSound(dc, bar);
 
-        if (over != Zone.None && over is not (Zone.Apps or Zone.Depot or Zone.Music) && mouse is not null)
+        if (over != Zone.None && over is not (Zone.Apps or Zone.Music) && mouse is not null)
         {
-            var (left, wide) = over switch { Zone.Start => (bar.Left + 4, StartWide - 6), Zone.Games => (bar.Left + StartWide, GamesWide - 2), Zone.Bin => (BinLeft, BinWide - 2), Zone.Boost => (BoostLeft, BoostWide - 2), Zone.Tray => (TrayLeft, TrayWide), Zone.Quick => (QuickLeft, QuickWide), _ => (ClockLeft, ClockWide) };
-            dc.DrawRoundedRectangle(Soft, null, new Rect(left, bar.Top + 4, wide, High - 8), 10, 10);
+            var (left, wide) = over switch { Zone.Start => (bar.Left + 5, StartWide - 7), Zone.Games => (bar.Left + StartWide, GamesWide - 2), Zone.Bin => (BinLeft, BinWide - 2), Zone.Tray => (TrayLeft, TrayWide), Zone.Quick => (QuickLeft, QuickWide), Zone.Desk => (Bar.Right - 5, 10), _ => (ClockLeft, ClockWide) };
+            dc.DrawRoundedRectangle(Tile, null, new Rect(left, bar.Top + 4, wide, High - 8), 8, 8);
         }
         DrawStart(dc, bar);
         DrawSong(dc, bar);
-        DrawDepot(dc, bar);
         DrawRight(dc, bar);
         DrawApps(dc, bar);
     }
@@ -421,7 +415,7 @@ internal sealed class BarView : FrameworkElement
     }
 
     // Notre signe à nous : un petit manège, avec son toit, ses barres et son plateau.
-    private static readonly Geometry Tent = Frozen("M 12,1.5 L 12,4 M 2,10.5 C 5,8.5 9.5,7 12,4 C 14.5,7 19,8.5 22,10.5 Z M 2,10.5 Q 4.5,14 7,10.5 Q 9.5,14 12,10.5 Q 14.5,14 17,10.5 Q 19.5,14 22,10.5 M 5.5,13.5 L 5.5,20.5 M 12,13.5 L 12,20.5 M 18.5,13.5 L 18.5,20.5 M 3,20.5 L 21,20.5");
+    private static readonly Geometry Tent = Frozen("F1 M 11.1,0.5 L 16,2.2 L 12.9,3.6 C 14.2,6 18.5,8 22.8,9.2 A 2.7,2.7 0 0 1 17.4,9.8 A 2.7,2.7 0 0 1 12,9.8 A 2.7,2.7 0 0 1 6.6,9.8 A 2.7,2.7 0 0 1 1.2,9.2 C 5.5,8 9.8,6 11.1,3.6 Z M 5.1,14 L 6.9,14 L 6.9,18.6 L 5.1,18.6 Z M 11.1,14 L 12.9,14 L 12.9,18.6 L 11.1,18.6 Z M 17.1,14 L 18.9,14 L 18.9,18.6 L 17.1,18.6 Z M 3.2,19.4 L 20.8,19.4 A 1.3,1.3 0 0 1 20.8,22 L 3.2,22 A 1.3,1.3 0 0 1 3.2,19.4 Z");
     private static Geometry Frozen(string path) { var g = Geometry.Parse(path); g.Freeze(); return g; }
 
     // Les bandes penchées de Jaquette.
@@ -430,28 +424,15 @@ internal sealed class BarView : FrameworkElement
     // La poubelle de Benne. Son couvercle se lève quand on apporte un fichier.
     private static readonly Geometry Bin = Frozen("M 4,10 L 20,10 L 18.4,21.5 L 5.6,21.5 Z"), Lid = Frozen("F1 M 2,5.5 L 9,5.5 L 9,2.8 L 15,2.8 L 15,5.5 L 22,5.5 L 22,8.3 L 2,8.3 Z");
 
-    // Les trois bandes qui montent, pour Turbine. Derrière, la couleur du mode allumé.
-    private static readonly Geometry Boost = Frozen("M 2.6,13 L 7.1,13 L 6,20.5 L 1.5,20.5 Z M 10.2,8 L 14.7,8 L 12.9,20.5 L 8.4,20.5 Z M 17.8,2.5 L 22.3,2.5 L 19.8,20.5 L 15.3,20.5 Z");
-    private static Brush? BoostTone(string? mode) => mode switch { "Jeu" => Red, "Connexion" => Blue, "Calme" => Green, _ => null };
-    private static readonly Brush Red = Flat(0xE0, 0x2D, 0x1B), Blue = Flat(0x1B, 0x45, 0xD8), Green = Flat(0x0F, 0x6B, 0x4B);
-    private static Brush Flat(byte r, byte g, byte b) { var brush = new SolidColorBrush(Color.FromRgb(r, g, b)); brush.Freeze(); return brush; }
-
     private void DrawStart(DrawingContext dc, Rect bar)
     {
         dc.PushTransform(new TranslateTransform(bar.Left + StartWide / 2 - 12, bar.Top + High / 2 - 11.5));
-        dc.DrawGeometry(null, Sign, Tent);
+        dc.DrawGeometry(White, null, Tent);
         dc.Pop();
         if (Voisine.Jaquette.Here)
         {
             dc.PushTransform(new TranslateTransform(bar.Left + StartWide + GamesWide / 2 - 12, bar.Top + High / 2 - 11.5));
             dc.DrawGeometry(White, null, Games);
-            dc.Pop();
-        }
-        if (Voisine.Turbine.Here)
-        {
-            if (BoostTone(Voisine.Turbine.Doing) is { } tone) dc.DrawRoundedRectangle(tone, null, new Rect(BoostLeft, bar.Top + 4, BoostWide - 2, High - 8), 10, 10);
-            dc.PushTransform(new TranslateTransform(BoostLeft + BoostWide / 2 - 13, bar.Top + High / 2 - 11.5));
-            dc.DrawGeometry(White, null, Boost);
             dc.Pop();
         }
         if (!Voisine.Benne.Here) return;
@@ -468,7 +449,8 @@ internal sealed class BarView : FrameworkElement
 
     internal void SetSong(Music.Song? now)
     {
-        if (now == song) return;
+        // Rien de neuf, à part le temps qui passe.
+        if (now == song) { if (now is { Playing: true }) InvalidateVisual(); return; }
         var left = TrackLeft;
         if (now?.Cover != song?.Cover || now is null != song is null)
         {
@@ -477,11 +459,26 @@ internal sealed class BarView : FrameworkElement
             SetColors(now?.Cover is { } art ? Music.Pick(art) : Music.Default);
         }
         song = now;
-        (songName, songArtist) = (null, null);
+        (songName, songArtist, sung) = (null, null, null);
         // La place du morceau se prend sur le vide : les applis ne bougent pas.
         if (placed) turn -= TrackLeft - left;
         Wake();
     }
+
+    // La place des paroles se prend sur le vide à gauche des applis, qui ne bougent pas.
+    internal void SetLyrics(Lyrics.Line[]? lines)
+    {
+        if (ReferenceEquals(lines, lyrics)) return;
+        Place();
+        var room = apps.Count == 0 ? 0 : apps.Min(a => a.X) - Step / 2 - TrackLeft + wider;
+        var (left, wanted) = (TrackLeft, lines is null ? 0 : Math.Clamp(room, 100, 230));
+        (lyrics, singing, sung, songName, songArtist, wider) = (lines, null, null, null, null, wanted);
+        if (placed) turn -= TrackLeft - left;
+        Wake();
+    }
+
+    // Redessine quand la ligne change, même si la vague dort.
+    internal void Sing() { if (lyrics is { } lines && song is { Playing: true } s && Lyrics.At(lines, s.Position) != singing) Wake(); }
 
     private Rect CoverSpot(Rect bar) => new(MusicLeft + 2, bar.Top + 6, High - 12, High - 12);
 
@@ -496,7 +493,7 @@ internal sealed class BarView : FrameworkElement
     {
         if (song is null) return;
         var spot = CoverSpot(bar);
-        dc.DrawRoundedRectangle((Brush?)cover ?? Sunk, null, spot, 5, 5);
+        dc.DrawRoundedRectangle((Brush?)cover ?? Sunk, null, spot, 7, 7);
         if (cover is null) Put("\uE8D6", 16, spot.Left + spot.Width / 2);
         if (mouse is { } m && over == Zone.Music)
         {
@@ -509,66 +506,72 @@ internal sealed class BarView : FrameworkElement
             }
             return;
         }
+        var now = lyrics is null ? null : Lyrics.At(lyrics, song.Position);
+        if (now != singing) (singing, sung) = (now, null);
+        if (singing is { Text.Length: > 0 } line) { Lyric(line); return; }
         songName ??= Line(song.Title, 13.5, song.Playing ? White : Dim);
         songArtist ??= Line(song.Artist, 12, Dim);
-        var top = bar.Top + (High - songName.Height - (song.Artist.Length > 0 ? songArtist.Height : 0)) / 2;
+        var top = bar.Top + (High - songName.Height - (song.Artist.Length > 0 ? songArtist.Height : 0)) / 2 - (song.Length > TimeSpan.Zero ? 3 : 0);
         dc.DrawText(songName, new Point(spot.Right + 10, top));
         if (song.Artist.Length > 0) dc.DrawText(songArtist, new Point(spot.Right + 10, top + songName.Height));
+        if (song.Length > TimeSpan.Zero)
+        {
+            var track = new Rect(spot.Right + 10, bar.Bottom - 8, MusicWide - High - 20, 2);
+            dc.DrawRoundedRectangle(Faint, null, track, 1, 1);
+            track.Width *= song.Position / song.Length;
+            dc.DrawRoundedRectangle(White, null, track, 1, 1);
+        }
+
+        // La ligne chantée remplace le titre, qui reste en petit dessous. Une longue ligne rétrécit un peu, puis passe sur deux rangs.
+        void Lyric(Lyrics.Line line)
+        {
+            var wide = MusicWide - High - 20;
+            if (sung is null)
+            {
+                sung = Line(line.Text, 14, White);
+                sung.MaxTextWidth = 0;
+                var size = Math.Clamp(14 * wide / Math.Max(1, sung.Width), 12, 14);
+                var rows = sung.Width * size / 14 > wide ? 2 : 1;
+                sung = Line(line.Text, size, White);
+                sung.MaxLineCount = rows;
+            }
+            songArtist ??= Line(song.Title + ", " + song.Artist, 11.5, Dim);
+            var alone = sung.Height > 24;
+            var high = sung.Height + (alone ? 0 : songArtist.Height);
+            // Elle arrive en douceur, en montant de quelques points.
+            var part = song.Playing ? Math.Clamp((song.Position - line.At).TotalMilliseconds / 180, 0, 1) : 1;
+            var y = bar.Top + (High - high) / 2;
+            dc.PushOpacity(part);
+            dc.DrawText(sung, new Point(spot.Right + 10, y + (1 - part) * 5));
+            dc.Pop();
+            if (!alone) dc.DrawText(songArtist, new Point(spot.Right + 10, y + sung.Height));
+        }
 
         void Put(string glyph, double size, double x) { var t = Text(glyph, size, White, Glyphs); dc.DrawText(t, new Point(x - t.Width / 2, bar.Top + (High - t.Height) / 2)); }
         FormattedText Line(string text, double size, Brush brush) => new(text.Length == 0 ? " " : text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip)
             { MaxTextWidth = MusicWide - High - 20, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
     }
 
-    private void DrawDepot(DrawingContext dc, Rect bar)
-    {
-        // Un creux dans la barre : on y pose des choses.
-        var box = new Rect(DepotLeft, bar.Top + 6, DepotWide, High - 12);
-        var count = config.Depot.Count;
-        dc.DrawRoundedRectangle(dropping ? Soft : Sunk, dropping ? DropLine : null, box, 8, 8);
-        if (count == 0)
-        {
-            var (glyph, text) = (Text("\uE7B8", 15, dropping ? White : Dim, Glyphs), Text("Dépôt", 13, dropping ? White : Dim));
-            var left = box.Left + (box.Width - glyph.Width - 7 - text.Width) / 2;
-            dc.DrawText(glyph, new Point(left, box.Top + (box.Height - glyph.Height) / 2));
-            dc.DrawText(text, new Point(left + glyph.Width + 7, box.Top + (box.Height - text.Height) / 2));
-            return;
-        }
-        for (var i = 0; i < Math.Min(DepotShown, count); i++)
-        {
-            var spot = new Rect(box.Left + 5 + i * DepotStep + 4, box.Top + 5, 26, 26);
-            if (mouse is { } m && over == Zone.Depot && DepotAt(m) == i) dc.DrawRoundedRectangle(Soft, null, Rect.Inflate(spot, 3, 3), 7, 7);
-            if (DepotIcon(config.Depot[i]) is { } icon) dc.DrawImage(icon, Fit(icon, spot));
-            else dc.DrawRoundedRectangle(Soft, null, spot, 5, 5);
-        }
-        if (count <= DepotShown) return;
-        var more = Text($"+{count - DepotShown}", 11, Snow);
-        var tag = new Rect(box.Right - more.Width - 9, box.Top - 2, more.Width + 8, 15);
-        dc.DrawRoundedRectangle(Back, null, tag, 7, 7);
-        dc.DrawText(more, new Point(tag.Left + 4, tag.Top));
-    }
-
-    // Les icônes du dépôt ne sont lues qu'une fois, pas à chaque image.
-    private readonly Dictionary<string, System.Windows.Media.Imaging.BitmapSource?> depotIcons = new(StringComparer.OrdinalIgnoreCase);
-    private System.Windows.Media.Imaging.BitmapSource? DepotIcon(string file) =>
-        depotIcons.TryGetValue(file, out var icon) ? icon : depotIcons[file] = ImageService.ShellIcon(file, 64);
-
     private void DrawRight(DrawingContext dc, Rect bar)
     {
         var middle = bar.Top + High / 2;
         Middle(Text("\uE70E", 12, White, Glyphs), TrayLeft + TrayWide / 2);
+        // Une appli absente de la barre a reçu quelque chose : elle attend derrière la flèche.
+        if (owner.Missed.Count > 0) Dot(dc, new Point(TrayLeft + TrayWide - 9, bar.Top + 14));
         for (var i = 0; i < state.Length; i++)
         {
             // Wi-Fi faible : les ondes qui manquent restent visibles, en pâle.
-            if (state[i][0] is >= '\uE872' and <= '\uE874') Middle(Text("\uE701", 16, Faint, Glyphs), QuickLeft + 6 + 12.5 + i * 25);
-            Middle(Text(state[i], 16, White, Glyphs), QuickLeft + 6 + 12.5 + i * 25);
+            if (state[i][0] is >= '\uE872' and <= '\uE874') Middle(Text("\uE701", 16, Faint, Glyphs), QuickLeft + 7 + 12.5 + i * 25);
+            Middle(Text(state[i], 16, White, Glyphs), QuickLeft + 7 + 12.5 + i * 25);
         }
         var now = DateTime.Now;
-        var time = Text(now.ToString("t", CultureInfo.CurrentCulture), 19, White);
-        var date = Text(now.ToString("ddd d MMM", CultureInfo.CurrentCulture), 12.5, Dim);
-        var end = ClockLeft + ClockWide - 10;
-        Middle(time, end - time.Width / 2);
-        dc.DrawText(date, new Point(end - time.Width - 10 - date.Width, middle - date.Height / 2 + 1));
+        var time = Text(now.ToString("t", CultureInfo.CurrentCulture), 15, White);
+        var date = Text(now.ToString("ddd d MMM", CultureInfo.CurrentCulture), 12, Dim);
+        var (end, top) = (ClockLeft + ClockWide - 10, middle - (time.Height + date.Height) / 2);
+        dc.DrawText(time, new Point(end - time.Width, top));
+        dc.DrawText(date, new Point(end - date.Width, top + time.Height));
+        // Tout au bout, comme dans Windows : un clic montre le bureau.
+        dc.DrawRectangle(Faint, null, new Rect(bar.Right - DeskWide + 4, bar.Top + 14, 1, High - 28));
         void Middle(FormattedText t, double x) => dc.DrawText(t, new Point(x - t.Width / 2, middle - t.Height / 2));
     }
 
@@ -590,27 +593,30 @@ internal sealed class BarView : FrameworkElement
             var d = app.X - at;
             var size = held ? Icon * 1.25 : Icon * (1 + 0.62 * Math.Exp(-d * d / 3000) * zoom);
             var x = held ? Math.Clamp(mouse ?? app.X, left + Step / 2, right - Step / 2) : app.X + app.Shift + Math.Tanh(d / 50) * 17 * zoom;
-            var bottom = bar.Bottom - (held ? 13 : 8);
+            var bottom = bar.Bottom - (held ? 13 : 10);
             var jump = Math.Abs(Math.Sin(app.Jump * 9)) * app.Jump * 12;
             if (edge < 1) dc.PushOpacity(edge);
-            if (app.Active && !held) dc.DrawRectangle(app.Light.Glow, null, new Rect(x - 23, bar.Top + 1, 46, High - 1));
+            if (app.Active && !held) dc.DrawRoundedRectangle(Tile, null, new Rect(x - 22, bar.Top + 3, 44, High - 6), 8, 8);
             var spot = new Rect(x - size / 2, bottom - size - jump, size, size);
             if (app.Icon is { } icon) dc.DrawImage(icon, Fit(icon, spot));
             else dc.DrawRoundedRectangle(Dim, null, spot, 8, 8);
             if (app.Windows.Count > 0 && !held)
             {
-                var wide = app.Active ? 46.0 : 16;
-                dc.DrawRoundedRectangle(app.Light.Full, null, new Rect(x - wide / 2, bar.Bottom - 3, wide, 3), 1.5, 1.5);
+                // Un trait par fenêtre, trois au plus. Le premier s'allonge quand l'appli est devant.
+                var (count, first) = (Math.Min(3, app.Windows.Count), app.Active ? 16.0 : 6);
+                var start = x - (first + (count - 1) * 8) / 2;
+                for (var i = 0; i < count; i++) dc.DrawRoundedRectangle(app.Light, null, new Rect(i == 0 ? start : start + first + 2 + (i - 1) * 8, bar.Bottom - 6, i == 0 ? first : 6, 3), 1.5, 1.5);
             }
             if (app.Unread > 0)
             {
                 var count = Text(app.Unread > 99 ? "99+" : app.Unread.ToString(), 11, Brushes.White, Bold);
                 var wide = Math.Max(17, count.Width + 8);
-                var badge = new Rect(Math.Min(spot.Right + 5, x + Step / 2 + 10 * zoom) - wide, spot.Top - 5, wide, 17);
+                var badge = new Rect(Math.Min(spot.Right + 6, x + Step / 2 + 10 * zoom) - wide, spot.Top - 4, wide, 17);
+                dc.DrawRoundedRectangle(Ring, null, Rect.Inflate(badge, 2, 2), 10.5, 10.5);
                 dc.DrawRoundedRectangle(Alert, null, badge, 8.5, 8.5);
                 dc.DrawText(count, new Point(badge.Left + (wide - count.Width) / 2, badge.Top + (17 - count.Height) / 2));
             }
-            else if (app.Calls) dc.DrawEllipse(Alert, null, new Point(spot.Right - 1, spot.Top + 1), 5, 5);
+            else if (app.Calls) Dot(dc, new Point(spot.Right - 2, spot.Top + 3));
             if (edge < 1) dc.Pop();
         }
         dc.Pop();
@@ -623,11 +629,19 @@ internal sealed class BarView : FrameworkElement
             name.Trimming = TextTrimming.CharacterEllipsis;
         }
         var center = Math.Clamp(apps[near].X + Math.Tanh((apps[near].X - at) / 50) * 17 * zoom, name.Width / 2 + 14, ActualWidth - name.Width / 2 - 14);
-        var label = new Rect(center - name.Width / 2 - 9, bar.Bottom - 8 - Icon * 1.62 - 31, name.Width + 18, 25);
+        var label = new Rect(center - name.Width / 2 - 9, bar.Bottom - 10 - Icon * 1.62 - 31, name.Width + 18, 25);
         dc.PushOpacity(Math.Clamp((zoom - 0.4) * 2, 0, 1));
         dc.DrawRoundedRectangle(Back, null, label, 8, 8);
         dc.DrawText(name, new Point(label.Left + 9, label.Top + (label.Height - name.Height) / 2));
         dc.Pop();
+    }
+
+    // Un cerne de la couleur de la barre détache la pastille de l'icône.
+    private Brush Ring => ring ??= Frozen(BarTone);
+    private void Dot(DrawingContext dc, Point at)
+    {
+        dc.DrawEllipse(Ring, null, at, 7, 7);
+        dc.DrawEllipse(Alert, null, at, 5, 5);
     }
 
     private static Rect Fit(System.Windows.Media.Imaging.BitmapSource icon, Rect spot)
@@ -656,13 +670,11 @@ internal sealed class BarView : FrameworkElement
             Zone.Start => "Démarrer",
             Zone.Games => "Tes jeux",
             Zone.Bin => "Ta poubelle",
-            Zone.Boost => Voisine.Turbine.Doing is { } mode ? $"Mode {mode} allumé" : "Booster ton PC",
             Zone.Music when song is { } s => s.Artist.Length > 0 ? $"{s.Title}, {s.Artist}" : s.Title,
-            Zone.Tray => "Applis en arrière-plan",
+            Zone.Tray => owner.Missed.Count > 0 ? "Tu as reçu quelque chose : " + string.Join(", ", owner.Missed.Values.Select(m => m.Name)) : "Applis en arrière-plan",
+            Zone.Desk => "Montrer le bureau",
             Zone.Quick => "Réglages rapides (la molette change le volume)",
             Zone.Clock => DateTime.Now.ToString("dddd d MMMM yyyy", CultureInfo.CurrentCulture),
-            Zone.Depot when DepotAt(p.X) is >= 0 and var i => Path.GetFileName(config.Depot[i].TrimEnd('\\')),
-            Zone.Depot => "Glisse un fichier ici, il t'attendra",
             _ => null
         };
         owner.Preview.Hover(over == Zone.Apps && AppAt(p.X) is >= 0 and var at ? apps[at] : null);
@@ -685,7 +697,6 @@ internal sealed class BarView : FrameworkElement
                 speed = speed * 0.6 + dx / ms * 16.67 * 0.4;
             }
             press = now with { LastX = p.X, LastTime = time, Moved = moved };
-            if (now.Zone == Zone.Depot && now.Item >= 0 && (p - now.Start).Length > 5) TakeBack(now.Item);
         }
         Aim(p);
     }
@@ -703,7 +714,7 @@ internal sealed class BarView : FrameworkElement
     {
         var p = e.GetPosition(this);
         var zone = ZoneAt(p.X);
-        press = (zone, zone == Zone.Depot ? DepotAt(p.X) : zone == Zone.Apps ? AppAt(p.X) : zone == Zone.Music ? MusicAt(p.X) : -1, p, p.X, Stopwatch.GetTimestamp(), 0);
+        press = (zone, zone == Zone.Apps ? AppAt(p.X) : zone == Zone.Music ? MusicAt(p.X) : -1, p, p.X, Stopwatch.GetTimestamp(), 0);
         (speed, pull) = (0, 0);
         pressedAt = Environment.TickCount64;
         CaptureMouse();
@@ -743,9 +754,8 @@ internal sealed class BarView : FrameworkElement
             case Zone.Start or Zone.Quick or Zone.Clock or Zone.Tray: owner.Toggle(zone); break;
             case Zone.Games: Voisine.Jaquette.Open(); break;
             case Zone.Bin: Voisine.Benne.Open(); break;
-            case Zone.Boost: Voisine.Turbine.Open(); break;
+            case Zone.Desk: WindowsBar.WindowsKey(WindowsBar.D); break;
             case Zone.Music when item >= 0: owner.Play(item, song); break;
-            case Zone.Depot when item >= 0: Windows32.Launch(config.Depot[item]); break;
             case Zone.Apps when item >= 0 && item < apps.Count: owner.Activate(apps[item]); break;
         }
     }
@@ -769,39 +779,32 @@ internal sealed class BarView : FrameworkElement
     {
         var x = e.GetPosition(this).X;
         var zone = ZoneAt(x);
-        if (zone == Zone.Depot) owner.DepotMenu(DepotAt(x));
-        else owner.Menu(zone == Zone.Apps && AppAt(x) is >= 0 and var i ? apps[i] : null);
+        owner.Menu(zone == Zone.Apps && AppAt(x) is >= 0 and var i ? apps[i] : null, zone == Zone.Music);
     }
 
-    // ——— Le dépôt ———
+    // ——— Un fichier glissé sur la poubelle ———
 
     private static bool HasFiles(DragEventArgs e) => e.Data.GetDataPresent(DataFormats.FileDrop);
-    private bool fromDepot, binning;
+    private bool binning;
 
     protected override void OnDragOver(DragEventArgs e)
     {
         e.Handled = true;
-        // « Lien » : on garde l'adresse du fichier, il ne bouge pas de son dossier.
-        e.Effects = fromDepot || !HasFiles(e) ? DragDropEffects.None : (e.AllowedEffects & DragDropEffects.Link) != 0 ? DragDropEffects.Link : e.AllowedEffects & DragDropEffects.Copy;
-        var bin = e.Effects != DragDropEffects.None && ZoneAt(e.GetPosition(this).X) == Zone.Bin;
-        var on = e.Effects != DragDropEffects.None && !bin;
-        if (on == dropping && bin == binning) return;
-        (dropping, binning) = (on, bin);
+        // « Lien » : celui qui donne le fichier n'y touche pas, c'est la poubelle qui le jette.
+        e.Effects = !HasFiles(e) || ZoneAt(e.GetPosition(this).X) != Zone.Bin ? DragDropEffects.None : (e.AllowedEffects & DragDropEffects.Link) != 0 ? DragDropEffects.Link : e.AllowedEffects & DragDropEffects.Copy;
+        var bin = e.Effects != DragDropEffects.None;
+        if (bin == binning) return;
+        binning = bin;
         Wake();
     }
 
-    protected override void OnDragLeave(DragEventArgs e) { (dropping, binning) = (false, false); Wake(); }
+    protected override void OnDragLeave(DragEventArgs e) { binning = false; Wake(); }
 
     protected override void OnDrop(DragEventArgs e)
     {
         e.Handled = true;
-        (dropping, binning) = (false, false);
-        if (!fromDepot && e.Data.GetData(DataFormats.FileDrop) is string[] files)
-        {
-            // Lâché sur la poubelle : il part dans la corbeille de Windows, d'où il peut revenir.
-            if (ZoneAt(e.GetPosition(this).X) == Zone.Bin) Throw(files);
-            else Deposit(files);
-        }
+        binning = false;
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && ZoneAt(e.GetPosition(this).X) == Zone.Bin) Throw(files); // Dans la corbeille de Windows, d'où il peut revenir.
         Wake();
     }
 
@@ -812,29 +815,5 @@ internal sealed class BarView : FrameworkElement
         work.SetApartmentState(ApartmentState.STA);
         work.Start();
         return work;
-    }
-
-    internal void Deposit(IEnumerable<string> files)
-    {
-        foreach (var file in files)
-            if (!config.Depot.Contains(file, StringComparer.OrdinalIgnoreCase)) config.Depot.Add(file);
-        config.Save();
-        Wake();
-    }
-
-    private void TakeBack(int item)
-    {
-        var file = config.Depot[item];
-        press = null;
-        ReleaseMouseCapture();
-        (mouse, over) = (null, Zone.None);
-        fromDepot = true;
-        var taken = DragDropEffects.None;
-        try { taken = DragDrop.DoDragDrop(this, new DataObject(DataFormats.FileDrop, new[] { file }), DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link); }
-        catch { }
-        fromDepot = false;
-        // Lâché nulle part : il reste au dépôt.
-        if (taken != DragDropEffects.None || !Path.Exists(file)) { config.Depot.Remove(file); config.Save(); }
-        Wake();
     }
 }

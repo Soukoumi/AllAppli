@@ -50,7 +50,10 @@ internal static class Notifs
             ?? apps.Find(a => mine.Length > 0 && Plain(a.Name) == mine)
             ?? apps.Find(a => a.Exe is not null && Plain(Path.GetFileNameWithoutExtension(a.Exe)) is { Length: > 2 } exe && (exe == mine || parts.Contains(exe)))
             // « Opera GX » et « Navigateur Opera GX ».
-            ?? apps.Find(a => mine.Length > 4 && Plain(a.Name) is { Length: > 4 } its && (its.EndsWith(mine) || mine.EndsWith(its)));
+            ?? apps.Find(a => mine.Length > 4 && Plain(a.Name) is { Length: > 4 } its && (its.EndsWith(mine) || mine.EndsWith(its)))
+            ?? apps.Find(a => Plain(a.Name) is { Length: > 2 } its && parts.Contains(its))
+            // « OperaSoftware.OperaGXWebBrowser » pour opera.exe, et le numéro que Firefox se donne.
+            ?? apps.Find(a => a.Exe is not null && Plain(Path.GetFileNameWithoutExtension(a.Exe)) is { Length: > 4 } exe && (parts.Any(p => p.StartsWith(exe)) || exe == "firefox" && parts.Contains("308046b0af4a39cb")));
     }
 
     // Une appli qui réclame l'attention, comme quand son bouton clignote dans la barre de Windows.

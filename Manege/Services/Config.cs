@@ -12,8 +12,6 @@ internal sealed class Config
 {
     // Les applis gardées dans la barre, même fermées. Null au premier lancement : on reprend celles de Windows.
     public List<string>? Pinned { get; set; }
-    // Le dépôt : seulement l'adresse des fichiers, jamais une copie.
-    public List<string> Depot { get; set; } = [];
     // Null tant qu'on n'a pas répondu à la question du premier lancement.
     public bool? Replace { get; set; }
     // Vrai quand c'est Manège qui a demandé à la barre de Windows de se cacher : il devra la remettre.
@@ -26,6 +24,8 @@ internal sealed class Config
     public Dictionary<string, Usage> Used { get; set; } = [];
     // Celles qu'on ne veut plus voir dans le menu.
     public List<string> Unwanted { get; set; } = [];
+    // Les paroles de la chanson, dans la barre.
+    public bool Lyrics { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
 
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Manege");

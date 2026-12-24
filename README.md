@@ -5,7 +5,7 @@
 ## Dedans
 
 - **Vitrine** : des widgets sur le bureau (image ou GIF, raccourci, groupe d'applis, horloge, musique, calendrier, notes).
-- **Manège** : une barre des tâches qui tourne (applis qui glissent en boucle, le son qui remplit la barre, un dépôt pour garder des fichiers sous la main).
+- **Manège** : une barre des tâches qui tourne (applis qui glissent en boucle, le son qui remplit la barre, le Wi-Fi et le volume sous la main).
 - **Poche** : tout ce que tu copies est gardé dans une petite bosse au bord de l'écran.
 - **Barillet** : tes fenêtres ouvertes (et tes copies) sur un rouleau qui tourne avec la molette.
 - **Jaquette** : tous tes jeux installés, quel que soit leur lanceur, sur des bandes qu'on fait défiler.

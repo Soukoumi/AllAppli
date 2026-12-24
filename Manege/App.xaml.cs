@@ -76,7 +76,10 @@ public partial class App : Application
         if (!Config.Capture) TakePlace();
         Put();
         window.Show();
-        WindowsBar.Watch(StayInFront);
+        // Même si Manège plante, la barre de Windows revient.
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => WindowsBar.Block(false);
+        WindowsBar.Watch(Guard);
+        Guard();
         view.RefreshState();
         sound.Set(true);
         startKey = new WindowsKey(() => Dispatcher.BeginInvoke(() => Toggle(BarView.Zone.Start), DispatcherPriority.Send));
@@ -187,7 +190,7 @@ public partial class App : Application
         }
         if (message == 0x0021) { handled = true; return 3; } // Cliquer ne prend pas la main à la fenêtre ouverte.
         // L'explorateur Windows vient de redémarrer : il a oublié notre place.
-        if ((uint)message == TaskbarCreated && config.Replace == true) { reserved = 0; TakePlace(); Put(); WindowsBar.Watch(StayInFront); }
+        if ((uint)message == TaskbarCreated && config.Replace == true) { reserved = 0; TakePlace(); Put(); WindowsBar.Watch(Guard); Guard(); }
         return IntPtr.Zero;
     }
 
@@ -227,10 +230,13 @@ public partial class App : Application
     }
 
     // Laisse passer la vraie barre, pour ses petites icônes.
-    internal void ShowWindowsBar()
+    internal async void ShowWindowsBar()
     {
         yieldUntil = Environment.TickCount64 + 1500;
         view.Slide(true);
+        WindowsBar.Block(false);
+        // Le temps qu'elle se montre, sinon elle n'entend pas le raccourci.
+        await Task.Delay(150);
         WindowsBar.WindowsKey(WindowsBar.B);
     }
 
@@ -253,7 +259,17 @@ public partial class App : Application
         view.Sing();
         if (ticks % 12 == 3) ReadNotifs();
         Hide();
-        if (ticks % 4 == 0) StayInFront();
+        if (ticks % 4 == 0) Guard();
+    }
+
+    // On laisse passer la barre de Windows seulement quand on a demandé ses petites icônes, tant qu'on s'en sert.
+    private bool Yielding => Environment.TickCount64 < yieldUntil
+        || Windows32.ClassOf(Windows32.Foreground) is "Shell_TrayWnd" or "TopLevelWindowForOverflowXamlIsland" && Environment.TickCount64 - yieldUntil < 60000;
+
+    private void Guard()
+    {
+        if (!Yielding) WindowsBar.Block(true);
+        StayInFront();
     }
 
     private void StayInFront()
@@ -354,7 +370,7 @@ public partial class App : Application
         var shown = !view.Away;
         var near = here && mouse.Y >= height - (shown ? (BarView.Low + 14) * scale : view.Singing ? BarView.EdgeHigh * scale : 2);
         if (near || view.Busy || preview?.Shown is not null || panels.Values.Any(p => p.IsVisible) || picker is not null || menu is { IsOpen: true }) leftAt = now;
-        var yielding = now < yieldUntil || Windows32.ClassOf(Windows32.Foreground) == "Shell_TrayWnd" && now - yieldUntil < 60000;
+        var yielding = Yielding;
         var covered = reserved == 0 && front is { } w && w.Area.Bottom > height - BarView.Low * scale && w.Area.Right > 0 && w.Area.Left < width;
         view.Slide(yielding || covered && now - leftAt > 500);
     }
@@ -495,6 +511,9 @@ public partial class App : Application
         if (window is not null)
         {
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+            timer?.Stop();
+            WindowsBar.Unwatch();
+            WindowsBar.Block(false);
             if (updating || sessionEnding) { if (reserved > 0) WindowsBar.Release(handle); }
             else GiveBack();
         }

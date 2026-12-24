@@ -53,6 +53,14 @@ internal static class WindowsBar
         get { GetWindowRect(FindWindow("Shell_TrayWnd", null), out var r); return r.Bottom - r.Top > 0 && r.Top < GetSystemMetrics(1) - 8; }
     }
 
+    // Cachée pour de bon, elle ne remonte plus quand la souris touche le bas de l'écran ou qu'une appli clignote.
+    internal static void Block(bool on)
+    {
+        if (Config.Capture) return;
+        var bar = FindWindow("Shell_TrayWnd", null);
+        if (IsWindowVisible(bar) == on) ShowWindowAsync(bar, on ? 0 : 8);
+    }
+
     private static WinEventProc? watcher;
     private static IntPtr watch;
 
@@ -64,6 +72,8 @@ internal static class WindowsBar
         watcher = (_, _, hwnd, item, _, _, _) => { if (hwnd == bar && item == 0) moved(); };
         watch = SetWinEventHook(0x8002, 0x800B, IntPtr.Zero, watcher, 0, GetWindowThreadProcessId(bar, IntPtr.Zero), 0);
     }
+
+    internal static void Unwatch() { if (watch != IntPtr.Zero) UnhookWinEvent(watch); watch = IntPtr.Zero; }
 
     private static AppBarData Data(IntPtr window) => new() { Size = Marshal.SizeOf<AppBarData>(), Window = window };
 
@@ -88,5 +98,7 @@ internal static class WindowsBar
     [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
 }

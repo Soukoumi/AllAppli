@@ -507,7 +507,7 @@ internal sealed class BarView : FrameworkElement
             return;
         }
         var now = lyrics is null ? null : Lyrics.At(lyrics, song.Position);
-        if (now != singing) (singing, sung) = (now, null);
+        if (now != singing) (singing, sung, songArtist) = (now, null, null);
         if (singing is { Text.Length: > 0 } line) { Lyric(line); return; }
         songName ??= Line(song.Title, 13.5, song.Playing ? White : Dim);
         songArtist ??= Line(song.Artist, 12, Dim);
@@ -523,6 +523,7 @@ internal sealed class BarView : FrameworkElement
         }
 
         // La ligne chantée remplace le titre, qui reste en petit dessous. Une longue ligne rétrécit un peu, puis passe sur deux rangs.
+        // Quand le moment est estimé, la suite prend la place du titre : la bonne ligne est presque toujours l'une des deux.
         void Lyric(Lyrics.Line line)
         {
             var wide = MusicWide - High - 20;
@@ -531,11 +532,11 @@ internal sealed class BarView : FrameworkElement
                 sung = Line(line.Text, 14, White);
                 sung.MaxTextWidth = 0;
                 var size = Math.Clamp(14 * wide / Math.Max(1, sung.Width), 12, 14);
-                var rows = sung.Width * size / 14 > wide ? 2 : 1;
+                var rows = line.Next is null && sung.Width * size / 14 > wide ? 2 : 1;
                 sung = Line(line.Text, size, White);
                 sung.MaxLineCount = rows;
             }
-            songArtist ??= Line(song.Title + ", " + song.Artist, 11.5, Dim);
+            songArtist ??= Line(line.Next ?? song.Title + ", " + song.Artist, 11.5, Dim);
             var alone = sung.Height > 24;
             var high = sung.Height + (alone ? 0 : songArtist.Height);
             // Elle arrive en douceur, en montant de quelques points.

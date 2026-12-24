@@ -72,6 +72,7 @@ public partial class App : Application
 
         StartupService.WaitForDesktop();
         config = Config.Load();
+        Lyrics.Fixes = config.LyricFixes;
         var firstTime = config.Pinned is null;
         config.Pinned ??= Apps.PinnedInWindows();
         foreach (var path in config.Pinned) if (Apps.FromPath(path) is { } app) apps.Add(app);
@@ -356,6 +357,15 @@ public partial class App : Application
         if (config.Lyrics) await Lyrics.FindAsync(song);
     }
 
+    // Recale les paroles du morceau en cours.
+    internal void Retime(Action<Music.Song> how)
+    {
+        if (view.Song is not { } song) return;
+        how(song);
+        config.Save();
+        view.SetLyrics(Lyrics.Of(song));
+    }
+
     // La pochette ramène le lecteur devant ; les boutons commandent la musique.
     internal async void Play(int button, Music.Song? song)
     {
@@ -457,6 +467,7 @@ public partial class App : Application
         else
         {
             if (music) m.Items.Add(Item(config.Lyrics ? "Cacher les paroles" : "Montrer les paroles", () => { config.Lyrics = !config.Lyrics; config.Save(); ReadSong(); }));
+            if (music && view.Song is { } now && Lyrics.IsFixed(now)) m.Items.Add(Item("Oublier mon recalage des paroles", () => Retime(Lyrics.Forget)));
             m.Items.Add(Item("Choisir les couleurs…", PickColors));
             m.Items.Add(Item("Ouvrir au démarrage du PC", () => StartupService.SetEnabled(!StartupService.IsEnabled()), StartupService.IsEnabled()));
             m.Items.Add(new Separator());

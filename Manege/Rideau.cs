@@ -39,6 +39,7 @@ internal sealed class Rideau : Window
     private readonly Player player;
     private readonly Canvas words = new() { ClipToBounds = true };
     private readonly StackPanel rows = new();
+    private readonly TextBlock hint = new() { Text = "Paroles décalées ? Clique sur la ligne chantée.", FontSize = 13 };
     private readonly TranslateTransform scroll = new();
     private readonly List<Page> pages = [];
     private int at, drawn = -1, said = -1;
@@ -76,7 +77,8 @@ internal sealed class Rideau : Window
         player = new Player(ink, () => songAt = 0, true) { Width = 300 * unit };
         rows.RenderTransform = scroll;
         words.Children.Add(rows);
-        foreach (var part in new UIElement[] { art, player, words }) music.Children.Add(part);
+        hint.Foreground = pale;
+        foreach (var part in new UIElement[] { art, player, words, hint }) music.Children.Add(part);
         var root = new Canvas();
         root.Children.Add(swell);
         root.Children.Add(scene);
@@ -239,18 +241,28 @@ internal sealed class Rideau : Window
         Canvas.SetLeft(player, left + cover + 64 * unit);
         Canvas.SetTop(player, top + (tall - player.DesiredSize.Height) / 2);
         words.Visibility = lines is null ? Visibility.Collapsed : Visibility.Visible;
+        hint.Visibility = lines is [{ Next: not null }, ..] && song is not null && !Lyrics.IsFixed(song) ? Visibility.Visible : Visibility.Collapsed;
         if (lines is null) return;
         var from = left + cover + text + 128 * unit;
         (words.Width, words.Height) = (Math.Max(100, wide - side - from), tall);
         rows.Width = words.Width;
         Canvas.SetLeft(words, from);
         Canvas.SetTop(words, top);
-        foreach (var line in lines)
-            rows.Children.Add(new TextBlock { Text = line.Text, FontSize = 27 * unit, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Opacity = 0, Padding = new Thickness(0, 7 * unit, 0, 7 * unit), Visibility = line.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed });
+        Canvas.SetLeft(hint, from);
+        Canvas.SetTop(hint, top - 24);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var (index, line) = (i, lines[i]);
+            var row = new TextBlock { Cursor = Cursors.Hand, Text = line.Text, FontSize = 27 * unit, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Opacity = 0, Padding = new Thickness(0, 7 * unit, 0, 7 * unit), Visibility = line.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
+            row.MouseLeftButtonUp += (_, e) => { if (hand is not null) return; e.Handled = true; Tune(index); };
+            rows.Children.Add(row);
+        }
         rows.Measure(new Size(rows.Width, double.PositiveInfinity));
         rows.Arrange(new Rect(rows.DesiredSize));
         Sing();
     }
+
+    internal void Tune(int line) { owner.Retime(s => Lyrics.Tune(s, line)); ReadSong(); }
 
     private void Sing()
     {

@@ -26,6 +26,8 @@ internal sealed class Config
     public List<string> Unwanted { get; set; } = [];
     // Les paroles de la chanson, dans la barre.
     public bool Lyrics { get; set; } = true;
+    // Les paroles recalées à la main, par morceau.
+    public Dictionary<string, List<double[]>> LyricFixes { get; set; } = [];
     public bool AutoUpdate { get; set; } = true;
 
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Manege");

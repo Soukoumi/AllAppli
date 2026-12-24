@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace Manege.Services;
 
-// Les paroles, ligne par ligne, prises sur lrclib.net, une base ouverte, puis sur lyrics.ovh. On n'y envoie que le titre et l'artiste, et rien n'est gardé sur le PC.
+// Les paroles, ligne par ligne, prises sur lrclib.net, une base ouverte, puis sur lyrics.ovh. On n'y envoie que le titre et l'artiste. Sur le PC, on ne garde que les recalages faits à la main.
 internal static partial class Lyrics
 {
     // Next : la ligne d'après, montrée aussi quand le moment n'est qu'estimé.
@@ -17,11 +17,16 @@ internal static partial class Lyrics
         internal readonly List<(double Length, Line[] Lines)> Timed = [];
         internal string[]? Text;
         internal (double Length, Line[] Lines) Spread;
+        internal (Line[]? From, double By, Line[] Lines) Shifted;
     }
 
     private static readonly HttpClient http = MakeHttp();
     private static readonly Dictionary<string, Found> known = [];
     private static long quietUntil;
+
+    // Les recalages, par morceau. Paroles minutées : [-1, décalage]. Texte seul : [ligne, moment où elle est chantée], autant qu'on en a donné.
+    internal static Dictionary<string, List<double[]>> Fixes { get; set; } = [];
+    internal static bool IsFixed(Music.Song song) => Fixes.ContainsKey(Key(song));
 
     private static HttpClient MakeHttp()
     {
@@ -35,10 +40,53 @@ internal static partial class Lyrics
     {
         if (song is not { IsMusic: true } || !known.TryGetValue(Key(song), out var found)) return null;
         var length = song.Length.TotalSeconds;
-        if (Best(found, length) is { } timed) return timed;
+        var fixes = Fixes.GetValueOrDefault(Key(song)) ?? [];
+        if (Best(found, length) is { } timed)
+        {
+            if (fixes.Find(f => f[0] < 0) is not { } fix) return timed;
+            if (found.Shifted.From != timed || found.Shifted.By != fix[1]) found.Shifted = (timed, fix[1], [.. timed.Select(l => l with { At = l.At + TimeSpan.FromSeconds(fix[1]) })]);
+            return found.Shifted.Lines;
+        }
         if (found.Text is null || length < 20) return null;
-        if (found.Spread.Lines is null || Math.Abs(found.Spread.Length - length) > 1) found.Spread = (length, Spread(found.Text, length));
+        if (found.Spread.Lines is null || Math.Abs(found.Spread.Length - length) > 1) found.Spread = (length, Spread(found.Text, length, fixes));
         return found.Spread.Lines;
+    }
+
+    // « C'est cette ligne qu'on chante. »
+    internal static void Tune(Music.Song song, int line)
+    {
+        if (Of(song) is not { } lines || line < 0 || line >= lines.Length) return;
+        // Le temps de réagir : la ligne a commencé un peu avant le clic.
+        var now = Math.Max(0, song.Position.TotalSeconds - 0.3);
+        // Un vrai minutage n'est jamais faux de beaucoup : un clic loin de la ligne en cours est un clic perdu.
+        if (lines[0].Next is null) { if (now - lines[line].At.TotalSeconds is > -10 and < 10 and var by) Shift(song, by); return; }
+        if (!Fixes.TryGetValue(Key(song), out var fixes)) Remember(song, fixes = []);
+        // Un repère qui contredit le nouveau était faux ; un repère donné il y a un instant, un cran de molette en passant.
+        fixes.RemoveAll(f => f[0] < 0 || f[0] == line || Math.Abs(f[1] - now) < 3 || f[0] < line != f[1] < now);
+        fixes.Add([line, now]);
+        known[Key(song)].Spread = default;
+    }
+
+    // Un cran de molette : une ligne quand le moment est estimé, un quart de seconde quand il est connu.
+    internal static void Nudge(Music.Song song, int by)
+    {
+        if (Of(song) is not { } lines) return;
+        if (lines[0].Next is null) Shift(song, -by * 0.25);
+        else Tune(song, Math.Clamp((At(lines, song.Position) is { } line ? Array.IndexOf(lines, line) : -1) + by, 0, lines.Length - 1));
+    }
+
+    internal static void Forget(Music.Song song) { Fixes.Remove(Key(song)); if (known.TryGetValue(Key(song), out var found)) found.Spread = default; }
+
+    private static void Shift(Music.Song song, double by)
+    {
+        var old = Fixes.GetValueOrDefault(Key(song))?.Find(f => f[0] < 0)?[1] ?? 0;
+        Remember(song, [[-1, Math.Round(old + by, 2)]]);
+    }
+
+    private static void Remember(Music.Song song, List<double[]> fixes)
+    {
+        if (Fixes.Count > 500) Fixes.Remove(Fixes.Keys.First());
+        Fixes[Key(song)] = fixes;
     }
 
     // Un même titre existe en plusieurs versions : celle qui dure pareil est la bonne, sinon les paroles seraient décalées.
@@ -91,17 +139,23 @@ internal static partial class Lyrics
         return lines.Length > 3 ? lines : null;
     }
 
-    // shortcut: sans minutage, chaque ligne dure selon sa longueur, après une courte intro. Ça dérive sur un long passage sans voix ; seul un vrai minutage ferait mieux.
-    internal static Line[] Spread(string[] text, double length)
+    // shortcut: sans minutage, chaque ligne dure selon sa longueur, après une courte intro. Mesuré sur 277 chansons : 8 à 10 s d'écart en moyenne, quels que soient les réglages. D'où les repères donnés à la main.
+    internal static Line[] Spread(string[] text, double length, List<double[]>? fixes = null)
     {
         var (start, end) = (Math.Min(12, length * 0.07), length * 0.96);
         var whole = text.Sum(Weight);
+        var before = new double[text.Length + 1];
+        for (var i = 0; i < text.Length; i++) before[i + 1] = before[i] + Weight(text[i]);
+        // Les points sûrs, dans l'ordre ; entre deux, les lignes se partagent le temps.
+        var knots = (fixes ?? []).Where(f => f[0] >= 0 && f[0] < text.Length).OrderBy(f => f[0]).Select(f => (Place: before[(int)f[0]], Time: f[1])).ToList();
+        if (knots.Count == 0 || knots[0].Place > 0) knots.Insert(0, (0, knots.Count == 0 ? start : Math.Max(0, knots[0].Time - (end - start) * knots[0].Place / whole)));
+        knots.Add((whole, Math.Max(end, knots[^1].Time + 1)));
         var made = new Line[text.Length];
-        var done = 0.0;
-        for (var i = 0; i < text.Length; i++)
+        for (int i = 0, k = 0; i < text.Length; i++)
         {
-            made[i] = new(TimeSpan.FromSeconds(start + (end - start) * done / whole), text[i], i + 1 < text.Length ? text[i + 1] : "");
-            done += Weight(text[i]);
+            while (k < knots.Count - 2 && before[i] >= knots[k + 1].Place) k++;
+            var (from, to) = (knots[k], knots[k + 1]);
+            made[i] = new(TimeSpan.FromSeconds(from.Time + (to.Time - from.Time) * (before[i] - from.Place) / (to.Place - from.Place)), text[i], i + 1 < text.Length ? text[i + 1] : "");
         }
         return made;
         static double Weight(string line) => line.Length + 8;

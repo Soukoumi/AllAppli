@@ -30,6 +30,7 @@ internal sealed class BarView : FrameworkElement
     private FormattedText? songName, songArtist, sung;
     private Lyrics.Line[]? lyrics;
     private Lyrics.Line? singing;
+    private long tunedAt = long.MinValue / 2;
     private double wider;
     private Zone over;
     private bool running, placed;
@@ -510,7 +511,8 @@ internal sealed class BarView : FrameworkElement
         var spot = CoverSpot(bar);
         dc.DrawRoundedRectangle((Brush?)cover ?? Sunk, null, spot, 7, 7);
         if (cover is null) Put("\uE8D6", 16, spot.Left + spot.Width / 2);
-        if (mouse is { } m && over == Zone.Music)
+        // Pendant qu'on recale les paroles, elles restent visibles à la place des boutons.
+        if (mouse is { } m && over == Zone.Music && Environment.TickCount64 - tunedAt > 1800)
         {
             var at = MusicAt(m);
             for (var i = 1; i <= 3; i++)
@@ -700,7 +702,7 @@ internal sealed class BarView : FrameworkElement
             Zone.Start => "Démarrer",
             Zone.Games => "Tes jeux",
             Zone.Bin => "Ta poubelle",
-            Zone.Music when song is { } s => s.Artist.Length > 0 ? $"{s.Title}, {s.Artist}" : s.Title,
+            Zone.Music when song is { } s => (s.Artist.Length > 0 ? $"{s.Title}, {s.Artist}" : s.Title) + (lyrics is null ? "" : "\nParoles décalées ? Tourne la molette ici"),
             Zone.Tray => owner.Missed.Count > 0 ? "Tu as reçu quelque chose : " + string.Join(", ", owner.Missed.Values.Select(m => m.Name)) : "Applis en arrière-plan",
             Zone.Desk => "Montrer le bureau",
             Zone.Quick => "Réglages rapides (la molette change le volume)",
@@ -811,6 +813,13 @@ internal sealed class BarView : FrameworkElement
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
+        if (ZoneAt(e.GetPosition(this).X) == Zone.Music && lyrics is not null && !clear)
+        {
+            // Vers le haut, on revient dans le texte ; vers le bas, on avance.
+            tunedAt = Environment.TickCount64;
+            owner.Retime(s => Lyrics.Nudge(s, -Math.Sign(e.Delta)));
+            return;
+        }
         if (ZoneAt(e.GetPosition(this).X) != Zone.Quick) { Push(e.Delta / 120.0 * 5); return; }
         if (Status.Volume is { } v) Status.SetVolume(v.Level + e.Delta / 120.0 * 0.02);
         RefreshState();
